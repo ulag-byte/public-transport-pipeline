@@ -1,0 +1,3 @@
+# Collector on the EC2 server only (the laptop uses the top-level requirements.txt).
+boto3==1.43.118
+pyyaml==6.0.3

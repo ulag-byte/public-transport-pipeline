@@ -27,7 +27,7 @@ The system collects real-time public transport data (GTFS-Realtime) 24/7 on an A
 2. **Every table has a `city` column.**
 3. **All timestamps are stored in UTC.** Convert to local time only in the dashboard.
 4. **Only standard GTFS / GTFS-Realtime fields.** No city-specific handling.
-5. **Raw data is never modified.** The S3 archive keeps files exactly as downloaded; all processing reads from it.
+5. **Raw data is never modified.** The S3 archive keeps the downloaded bytes unchanged, only gzip-compressed (lossless: decompressing gives the original bytes exactly); all processing reads from it.
 6. **No secrets in the repository.** AWS credentials come from the AWS CLI profile or environment, never from code or committed files.
 7. **No data in git.** Parquet, DuckDB files, and raw .pb files are in .gitignore.
 
@@ -64,7 +64,7 @@ DuckDB -> dbt models (staging, intermediate, marts) -> Streamlit dashboard
 Dagster orchestrates batch steps; data quality checks at every stage
 ```
 
-S3 key layout: `raw/city=<city>/feed=<feed>/date=YYYY-MM-DD/<UTC timestamp>.pb`
+S3 bucket: `transit-pipeline-raw-161464500203` (eu-central-1). Key layout: `raw/city=<city>/feed=<feed>/date=YYYY-MM-DD/<YYYYMMDDTHHMMSSZ>.pb.gz` (date and timestamp = our fetch time in UTC).
 
 ## Folder structure
 

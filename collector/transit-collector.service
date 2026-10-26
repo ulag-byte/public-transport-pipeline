@@ -1,0 +1,28 @@
+# systemd unit for the feed collector.
+# Install: sudo cp collector/transit-collector.service /etc/systemd/system/
+#          sudo systemctl daemon-reload && sudo systemctl enable --now transit-collector
+# Logs:    journalctl -u transit-collector -f
+
+[Unit]
+Description=Transit feed collector (GTFS-Realtime to S3)
+# Start only once the network is up, otherwise the first downloads fail.
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/transit-collector
+Environment=COLLECTOR_BUCKET=transit-pipeline-raw-161464500203
+Environment=COLLECTOR_INTERVAL_SECONDS=30
+Environment=AWS_DEFAULT_REGION=eu-central-1
+# Print log lines immediately instead of buffering them.
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/transit-collector/.venv/bin/python /opt/transit-collector/collector/collector.py
+# Restart after any crash or exit, waiting 10 s between attempts.
+Restart=always
+RestartSec=10
+
+[Install]
+# Start automatically at boot.
+WantedBy=multi-user.target
