@@ -1,0 +1,41 @@
+# City configuration for the transit pipeline.
+#
+# This is the ONLY place where city-specific details live. All code loops over
+# the cities below and uses only the ones with `enabled: true`.
+#
+# Fields per city:
+#   enabled         true = collect and process this city, false = skip it
+#   timezone        IANA timezone name; data is stored in UTC and converted
+#                   to this zone only in the dashboard
+#   realtime_feeds  GTFS-Realtime feeds; the key (vehicle_positions,
+#                   trip_updates) becomes feed=<key> in the S3 path
+#   static_gtfs     where the static timetable comes from:
+#                     source: url   -> download the zip from `url`
+#                     source: ckan  -> look up `dataset` on the CKAN API at
+#                                      `ckan_api` and download the GTFS zip
+
+cities:
+  boston:
+    enabled: true
+    timezone: America/New_York
+    realtime_feeds:
+      vehicle_positions: https://cdn.mbta.com/realtime/VehiclePositions.pb
+      trip_updates: https://cdn.mbta.com/realtime/TripUpdates.pb
+    static_gtfs:
+      source: url
+      url: https://cdn.mbta.com/MBTA_GTFS.zip
+
+  riga:
+    # Disabled until Rigas satiksme grants key-based access for our Elastic IP.
+    # The access key will never be written here: it will be read from an
+    # environment variable on the server (field added once we know how the
+    # key must be sent).
+    enabled: false
+    timezone: Europe/Riga
+    realtime_feeds:
+      vehicle_positions: https://saraksti.rigassatiksme.lv/vehicle_positions.pb
+      trip_updates: https://saraksti.rigassatiksme.lv/trip_updates.pb
+    static_gtfs:
+      source: ckan
+      ckan_api: https://data.gov.lv/dati/api/3/action/package_show
+      dataset: marsrutu-saraksti-rigas-satiksme-sabiedriskajam-transportam

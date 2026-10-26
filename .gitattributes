@@ -1,0 +1,7 @@
+# Store text files with LF line endings in the repository.
+* text=auto
+
+# Files that run on the Linux EC2 server must keep LF even on Windows checkouts.
+*.sh       text eol=lf
+*.service  text eol=lf
+collector/** text eol=lf
