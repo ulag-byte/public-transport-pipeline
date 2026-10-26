@@ -38,3 +38,11 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - Fixed the git commit email (was misspelled).
 - Note: Java on the laptop is 8; Spark 4 needs 17 or 21 (install before Session 7).
 - Next: Session 2, collector on EC2 (one day behind the 2026-10-25 target).
+
+## 2026-10-26 (Session 2): Collector on EC2, data collection started
+- Built collector/collector.py: every 30 s downloads all feeds of enabled cities in parallel, gzip-compresses them, saves to S3 under raw/city=/feed=/date=/<UTC timestamp>.pb.gz. One failing feed doesn't stop the others. Runs as systemd service `transit-collector` (restart on crash, start at boot). 4 pytest tests pass.
+- Measured feed sizes: VehiclePositions ~86 KB, TripUpdates ~1 MB per fetch; gzip shrinks both ~2.7x. Decided to store gzip-compressed (download costs; see decisions.md).
+- AWS: created bucket transit-pipeline-raw-161464500203 (private, encrypted) and write-only IAM role transit-collector-role, attached to the server. No access keys on the server. Steps in docs/aws-setup.md.
+- Verified the SSH host key fingerprint against the server's boot log before first connecting.
+- **Boston collection started 2026-10-26 19:37:50 UTC.** Reboot test passed: service came back by itself; only one 30 s round lost during the reboot.
+- Next: check files are still arriving tomorrow morning; Session 3 (collector health check, static GTFS into DuckDB).
