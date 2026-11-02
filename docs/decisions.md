@@ -63,6 +63,14 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 - **Also:** the CSV format is set explicitly (comma, `"` quotes, RFC 4180), not guessed. DuckDB's guess comes from a sample of the first rows; MBTA's trips.txt has no quoted values for its first ~38,000 rows, so the guess was "no quoting" and the load failed at the first quoted headsign.
 - **Rejected:** letting DuckDB detect the types (fewer casts later, but unpredictable).
 
+## 2026-11-02 Decoded realtime tables (Parquet)
+- **Decision:** the archive decoder flattens each feed into one table: `vehicle_positions` (one row per vehicle per file) and `trip_update_stop_times` (one row per predicted stop per trip per file). Trip-level columns are repeated on every stop row. A trip update with no stop predictions (e.g. a cancelled trip) still gets one row, so cancellations are not lost. Every row keeps `fetched_at` (our time) and `feed_timestamp` (the feed's time), both UTC. Optional fields that are not sent are NULL, never 0. Enum values are stored as names (`STOPPED_AT`).
+- **Why:** flat tables are what Spark, dbt and DuckDB query easily. Repeating trip columns costs little in Parquet (dictionary encoding + zstd): one weekday of trip updates is 69 million rows in 427 MB, smaller than the 756 MB of gzip files it came from.
+- **Duplicates:** a file whose feed timestamp equals the previous file's (the feed did not change) is counted but not written again. The raw archive keeps it, so stale feeds stay detectable. On the two decoded days there were none: MBTA refreshes faster than our 30 s interval.
+- **Layout:** `data/parquet/<table>/city=<city>/date=<UTC fetch date>/data.parquet`, one file per table, city and day. Decoding a day again replaces the file (written to a temporary file first, swapped in only when complete).
+- **Consequence:** a UTC day is not a local day (the Boston partition `date=2026-10-27` runs from 20:00 on Oct 26 to 19:59 on Oct 27, local time). Analysis by local service day must read two partitions.
+- **Rejected:** writing every duplicate file's rows (exact copies, removed later anyway); one Parquet file per input file (5,760 small files per day, slow to query); writing Parquet through DuckDB (clumsy for writing a day in batches). pyarrow is pinned in requirements.txt because the code imports it directly.
+
 ## Early October 2026: Verified library versions
 - **Decision:** pin the versions in CLAUDE.md (tested together on Python 3.12).
 - **Why:** gtfs-realtime-bindings 3.0.0 requires protobuf 7+, but dbt requires protobuf below 7; 2.2.0 decodes identically. Dagster chosen over Airflow because Airflow's Docker setup needs at least 4 GB of memory before Kafka and Spark are added.

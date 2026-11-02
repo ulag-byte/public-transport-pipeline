@@ -70,3 +70,12 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
   - Trip updates are *predictions* for upcoming stops, not observed arrivals. Session 9 must define the "actual" arrival (e.g. the last prediction before the vehicle passed the stop).
   - 33 of 24,127 predictions on 2026-11-02 were more than 1 hour off schedule. To investigate in Session 9 (real long delays or wrong matches).
 - Next: Session 4, decode the archive into Parquet.
+
+## 2026-11-02 (Session 4): Archive decoded into Parquet
+- Built ingestion/decode_archive.py: downloads a day range from S3 into data/raw/ (16 threads, skips files already on disk), decodes with gtfs-realtime-bindings 2.2.0, writes vehicle_positions and trip_update_stop_times Parquet per city and UTC date, reports empty / duplicate / failed files. 5 new tests (19 in total). Pinned pyarrow 25.0.1.
+- Tue 2026-10-27: 2 x 2,880 files, 0 empty, 0 duplicate, 0 failed. Vehicle positions 1,474,584 rows (24.5 MB); trip updates 69,037,798 rows (427 MB). Download 3 min, decode 7 min on the laptop.
+- Sun 2026-11-01 (DST day): 2 x 2,880 files, all clean. 850,029 + 39,511,967 rows (15 + 234 MB). 6.5 min in total.
+- Done-when: active vehicles per hour on Oct 27 (local time): ~30 at 03:00, 857 at 07:00 (morning peak), ~650 midday, 906 at 17:00 (evening peak). Sunday: at most ~510.
+- DST seen in the data: on Nov 1 the local hour 01:00 contains 240 files instead of 120, because that hour happened twice. Grouping by local time merged two real hours; the UTC data is correct. Group by UTC in the pipeline and convert only for display (design rule 3).
+- Oct 27 trip updates: 17,249 trips, 507 cancelled, 719 added (not in the timetable), 2.4 million skipped-stop rows. MBTA never fills the delay fields (confirms the Session 3 check) but does fill arrival_uncertainty.
+- Next: Session 5, Kafka in Docker (install Docker and Java 17/21 first).
