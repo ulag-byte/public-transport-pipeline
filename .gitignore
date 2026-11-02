@@ -13,6 +13,7 @@ __pycache__/
 # --- Data (never commit, design rule 7) ---
 data/
 *.pb
+*.pb.gz
 *.parquet
 *.duckdb
 *.duckdb.wal

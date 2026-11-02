@@ -44,6 +44,25 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 - **Why:** the GitHub repository is private; cloning on the server would need GitHub credentials stored there. The collector is two small files plus config, so copying is simple.
 - **Trade-off:** the server copy can drift from git. Mitigation: always deploy from a committed state and note the commit in the progress log.
 
+## 2026-11-01 Riga decision postponed
+- **Decision:** the Nov 1 Riga decision moves to 2026-11-08. Boston stays the only enabled city until then.
+- **Why:** the supervisor asked the university IT department to arrange server access; their answer is expected this week. Waiting costs nothing, because the code is city-agnostic and Riga is switched on in config only.
+- **Fallback (unchanged):** Boston only, Riga as future work.
+- **Open question:** Rīgas satiksme whitelisted the Elastic IP 3.79.198.242. If university IT means collecting from their own server, the IP changes, and either the form must be updated or the collector would run in two places.
+
+## 2026-11-02 Keep every static timetable version
+- **Decision:** each static GTFS load is tagged with its `feed_version` (from `feed_info.txt`, or a hash of the zip if missing) and kept next to older versions. Loading the same version again replaces it. The downloaded zip is also kept unchanged under `data/static/`.
+- **Why:** MBTA republishes its timetable often (the current one is "version D" of Fall 2026). Realtime data from a given day must be compared with the timetable that was valid on that day, not with whatever is newest when the delays are computed.
+- **Rejected:** keeping only the latest version (simpler, but delays for older days could be computed against the wrong timetable).
+- **Trade-off:** a bigger DuckDB file (one MBTA version is about 3 million stop times), and the delay calculation (Session 9) must pick the right version.
+- **Limitation:** collection started on 2026-10-26, but the first timetable was loaded on 2026-11-02. Whether the earlier days need an older MBTA version must be checked in Session 9.
+
+## 2026-11-02 Static timetable columns stay text
+- **Decision:** GTFS columns are loaded as the exact text from the CSV files. Only the columns the pipeline needs are converted: coordinates (DOUBLE), `stop_sequence` (INTEGER) and calendar dates (DATE). For arrival and departure times, integer `*_seconds` columns (seconds since the start of the service day) are added next to the original text. Only standard GTFS columns are loaded (design rule 4).
+- **Why:** automatic type guessing can damage values (an ID like `01` becomes the number 1) and can differ between cities. Text keeps the data as published. Conversions are strict, so a malformed value stops the load instead of silently becoming NULL. Seconds instead of a time type, because GTFS times can go past 24:00 (`25:13:00` = 1:13 AM the next day, still on the same service day).
+- **Also:** the CSV format is set explicitly (comma, `"` quotes, RFC 4180), not guessed. DuckDB's guess comes from a sample of the first rows; MBTA's trips.txt has no quoted values for its first ~38,000 rows, so the guess was "no quoting" and the load failed at the first quoted headsign.
+- **Rejected:** letting DuckDB detect the types (fewer casts later, but unpredictable).
+
 ## Early October 2026: Verified library versions
 - **Decision:** pin the versions in CLAUDE.md (tested together on Python 3.12).
 - **Why:** gtfs-realtime-bindings 3.0.0 requires protobuf 7+, but dbt requires protobuf below 7; 2.2.0 decodes identically. Dagster chosen over Airflow because Airflow's Docker setup needs at least 4 GB of memory before Kafka and Spark are added.

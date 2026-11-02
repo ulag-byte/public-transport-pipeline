@@ -46,3 +46,27 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - Verified the SSH host key fingerprint against the server's boot log before first connecting.
 - **Boston collection started 2026-10-26 19:37:50 UTC.** Reboot test passed: service came back by itself; only one 30 s round lost during the reboot.
 - Next: check files are still arriving tomorrow morning; Session 3 (collector health check, static GTFS into DuckDB).
+
+## 2026-11-01: Collector check, Riga postponed
+- S3 console: a date folder for every day from 10-26 to 11-01, new files every 30 s for both feeds. Collector is fine.
+- Riga: university IT (asked by the supervisor) has not answered yet. Decision postponed to 2026-11-08 (see decisions.md).
+- US daylight saving time ended on 2026-11-01 (01:00-02:00 Boston time happened twice). Archive is in UTC so nothing was lost; a test case for the delay calculation in Session 9.
+
+## 2026-11-02 (Session 3): Health check, static timetable in DuckDB
+- Health check, 6 full days (10-27 to 11-01): 2,880 files per feed per day (one every 30 s) except one missing file on 10-30 (trip updates) and one on 10-31 (vehicle positions): 2 failed fetches out of 34,560, never a whole round.
+- Daily volume (gzip): weekdays ~63 MB vehicle positions + ~756 MB trip updates = ~0.82 GB/day; Saturday ~0.58 GB, Sunday ~0.46 GB (less service). The small Sunday files were normal. About 22 GB/month.
+- Cost estimate: S3 write requests ~172,800/month ≈ $0.93/month; storage grows ~22 GB/month ≈ $0.54 more per month each month (≈ $2.4/month by March with ~100 GB). Download limit: 100 GB/month free; a full backup in January (~55 GB) fits, but by March 19 the archive is ~100 GB, so download in parts across months.
+- Decoded one file (2026-10-27 12:00 UTC, vehicle positions): valid GTFS-Realtime 2.0, 812 vehicles, all with a trip_id, feed timestamp 2 s before our fetch.
+- Built ingestion/load_static_gtfs.py: downloads each enabled city's GTFS zip (keeps it under data/static/), loads standard GTFS files into DuckDB (data/transit.duckdb) with city and feed_version, keeps all versions. Riga's CKAN lookup is written (newest ZIP of 72 monthly resources) but Riga stays disabled. ingestion/config.py reads cities.yaml for the laptop side. 10 new tests, 14 pass in total.
+- Problem: DuckDB guessed "no quoting" for MBTA trips.txt and failed at row 38,639. Fixed by setting the CSV format explicitly (decisions.md).
+- MBTA feed version "Fall 2026, 2026-10-30T17:51:33+00:00, version D": 10,275 stops, 400 routes, 114,326 trips, 2,891,137 stop times. Loads in ~5 s.
+- Done-when: on Tuesday 2026-11-03 the Red Line runs 474 trips (237 each direction), using calendar + calendar_dates.
+- Usefulness check (one vehicle-positions and two trip-updates files against the timetable):
+  - Vehicle positions (2026-11-02 11:00 local): 556 vehicles, all route_ids and stop_ids exist in the timetable, 95% of trip_ids (the rest are probably extra or added trips). Positions are ~9 s old. Coordinates span the whole MBTA region (commuter rail reaches Rhode Island and Worcester).
+  - Trip updates: ~25,000 stop-time predictions per file, 99% of trip_ids and 100% of stop_ids found. 99%+ of predictions match a scheduled stop time on trip_id + stop_sequence.
+  - Hand-computed delays look realistic (median +9 s, 90% between about -6 and +7 min; Orange Line examples within a minute of schedule). The timezone handling is right: an off-by-one-hour mistake would show up as delays around +-3600 s.
+  - MBTA does not send the optional `delay` field (0%), only predicted times. Our own delay calculation is therefore required; the Session 9 "compare with the feed's delay" step is not possible for MBTA.
+  - The Oct 27 file matches the Oct 30 timetable at 99.5%, so the timetable-version question looks minor for these days. Still to check over the whole period in Session 9.
+  - Trip updates are *predictions* for upcoming stops, not observed arrivals. Session 9 must define the "actual" arrival (e.g. the last prediction before the vehicle passed the stop).
+  - 33 of 24,127 predictions on 2026-11-02 were more than 1 hour off schedule. To investigate in Session 9 (real long delays or wrong matches).
+- Next: Session 4, decode the archive into Parquet.
