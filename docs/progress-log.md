@@ -79,3 +79,19 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - DST seen in the data: on Nov 1 the local hour 01:00 contains 240 files instead of 120, because that hour happened twice. Grouping by local time merged two real hours; the UTC data is correct. Group by UTC in the pipeline and convert only for display (design rule 3).
 - Oct 27 trip updates: 17,249 trips, 507 cancelled, 719 added (not in the timetable), 2.4 million skipped-stop rows. MBTA never fills the delay fields (confirms the Session 3 check) but does fill arrival_uncertainty.
 - Next: Session 5, Kafka in Docker (install Docker and Java 17/21 first).
+
+## 2026-11-03: Supervisor call
+- Presented the project, progress (Sessions 1-4), the AWS setup and the data checks.
+- Recommendations: choose analysis methods and metrics carefully, and consider defining own metrics to evaluate both how well the system works and how punctual public transport is.
+- Riga: realtime access probably won't happen. Boston alone is fine; the thesis can explain how the system would be adapted for Riga's data (see decisions.md, 2026-11-09).
+- From now on: a short written progress report to the supervisor every 2 weeks. Next one: 16-22 November.
+- Session 5 (planned for 4-5 Nov) was postponed; Sessions 5 and 6 moved to 2026-11-09.
+
+## 2026-11-09 (Session 5): Kafka in Docker
+- Riga decision made: Boston only, Riga as an adaptation case (decisions.md).
+- Docker Desktop installed (engine 29.8.0). Java is still 8: install 17 or 21 before Session 7.
+- infra/docker-compose.yml: one Kafka 4.3.2 broker in KRaft mode, port 9092 on 127.0.0.1 only, data in a Docker volume, 1 GB heap. Starts with one command and is healthy in about 20 s.
+- infra/create_topics.py: vehicle_positions and trip_updates, 3 partitions, 24 h retention, ~5 GB cap per topic. Safe to run again (second run only re-applies settings).
+- tests/test_kafka.py: 3 tests against the real broker (topic settings, running twice, message round trip), each on its own temporary topic; skipped automatically when Kafka is not running. 22 tests in total.
+- Problem: the first test run skipped all Kafka tests although Kafka was running. Cause: on Windows "localhost" is tried as IPv6 first, which costs ~2 s per connection, and the check gave up after 3 s. Fixed by using 127.0.0.1 everywhere (also made the Kafka tests 2x faster).
+- Done-when: Kafka starts with `docker compose -f infra/docker-compose.yml up -d`, a test message is sent and read back, topics survive a container restart.

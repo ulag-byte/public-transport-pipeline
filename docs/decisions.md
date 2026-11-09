@@ -78,6 +78,23 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 - **Fallback:** a second EC2 instance with 8 GB RAM (e.g. t4g.large) and a larger disk, started only for work sessions and stopped afterwards: roughly $3-5/month this way, but about $55+/month if left running 24/7. Benefits: no laptop load, free S3-to-EC2 transfer in the same region. Instance availability on the Free plan and current prices must be checked before choosing it.
 - **Rejected for now:** moving everything to AWS. It costs setup time on a tight schedule, a forgotten running instance would use up the credit, development and web UIs would go through SSH, and everything disappears on 2027-03-19 (the archive has to be downloaded anyway). Never use managed services (MSK, EMR); they are far too expensive for the credit.
 
+## 2026-11-09 Boston as the only data source; Riga as an adaptation case
+- **Decision:** Boston (MBTA) is the only realtime data source. Riga realtime access is most likely not coming (decision date 2026-11-08 passed without access).
+- **Supervisor's recommendation (call on 2026-11-03):** even without Riga realtime data, the thesis can explain how the system would be adapted to work with Riga's data, using whatever Riga files are available (e.g. the open static GTFS on data.gov.lv and the format of their realtime feeds).
+- **Why this is fine:** the code is already city-agnostic (no city names in code, everything in `config/cities.yaml`, a `city` column in every table), and the static GTFS loader already supports Riga's CKAN source. Riga stays in the config as `enabled: false`; if access arrives later, it can still be switched on.
+- **Consequence:** the thesis compares the two cities' data (formats, fields, what would need to change) instead of comparing their punctuality.
+
+## 2026-11-09 Kafka: one broker in Docker, two topics
+- **Decision:** one Kafka broker (official `apache/kafka:4.3.2` image) in KRaft mode, defined in `infra/docker-compose.yml`. Two topics, `vehicle_positions` and `trip_updates`, created by `infra/create_topics.py` with 3 partitions, replication factor 1, 24 h retention, a size cap of about 5 GB per topic, and 1 h / 256 MB segments. Topic auto-creation is off.
+- **Why KRaft:** Kafka 4.x has no ZooKeeper; the broker also acts as its own controller. One container instead of two.
+- **Why 4.3.2:** a bug-fix release of a line that has been out since May 2026, instead of 4.4.0, released 2.5 weeks earlier.
+- **Why one topic per feed type, not per city:** the city is part of every message's key and content (design rule 1: no city names in code or topic names). Adding a city adds messages, not topics.
+- **Why 3 partitions:** messages are keyed by city + vehicle or trip ID, so one vehicle's or trip's messages stay in order inside one partition; Spark can read 3 partitions in parallel. More gives no benefit on one laptop.
+- **Why 24 h retention + size cap:** Kafka is only the transport; the S3 archive is the permanent copy, so any period can be replayed again. The cap stops a long, fast replay from filling the disk. Small segments make both limits take effect promptly (Kafka deletes whole segment files and never the one it is writing to).
+- **Network:** the port is published on 127.0.0.1 only (not reachable from the network, so no passwords needed), and clients use `127.0.0.1`, not `localhost`. Found while testing: on Windows `localhost` is tried as IPv6 first, which cost about 2 s per connection and made a 3 s availability check fail.
+- **Memory:** Java heap 1 GB, container limit 1.5 GB, leaving room for Spark (decision of 2026-11-02).
+- **Trade-off:** one broker means no fault tolerance. Acceptable: if Kafka is lost, the data is replayed from S3.
+
 ## Early October 2026: Verified library versions
 - **Decision:** pin the versions in CLAUDE.md (tested together on Python 3.12).
 - **Why:** gtfs-realtime-bindings 3.0.0 requires protobuf 7+, but dbt requires protobuf below 7; 2.2.0 decodes identically. Dagster chosen over Airflow because Airflow's Docker setup needs at least 4 GB of memory before Kafka and Spark are added.

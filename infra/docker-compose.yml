@@ -1,0 +1,72 @@
+# Local infrastructure for the pipeline.
+#
+# Start:   docker compose -f infra/docker-compose.yml up -d
+# Stop:    docker compose -f infra/docker-compose.yml down       (keeps the data)
+# Reset:   docker compose -f infra/docker-compose.yml down -v    (also deletes Kafka's data)
+#
+# For now this is a single Kafka broker. Later sessions add Dagster here.
+
+services:
+  kafka:
+    # Official Apache Kafka image. 4.3.2 = a bug-fix release of the 4.3 line
+    # (chosen over the brand-new 4.4.0). Pinned like the Python libraries.
+    image: apache/kafka:4.3.2
+    container_name: kafka
+    ports:
+      # Only reachable from this laptop (127.0.0.1), not from the network.
+      - "127.0.0.1:9092:9092"
+    environment:
+      # --- KRaft mode: Kafka manages its own metadata, no ZooKeeper ---
+      # This one process is both the broker (stores messages) and the
+      # controller (keeps track of topics and partitions).
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+
+      # --- Network ---
+      # Port 9092: producers and consumers (our Python code, Spark).
+      # Port 9093: the controller, used only inside the container.
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      # The address Kafka tells clients to connect to. Our clients run on the
+      # laptop itself. 127.0.0.1, not "localhost": on Windows "localhost" is
+      # tried as IPv6 (::1) first, which the IPv4-only port above doesn't
+      # answer, so every connection lost ~2 s before falling back.
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:9092
+      # No encryption or passwords: the broker is only reachable from this laptop.
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+
+      # --- One broker, so every replication factor is 1 ---
+      # (Kafka's internal topics default to 3 copies, which needs 3 brokers.)
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+
+      # --- Topics ---
+      # Topics are created on purpose by infra/create_topics.py (3 partitions,
+      # 24 h retention). Auto-creation is off so a typo in a topic name gives
+      # an error instead of silently creating a new topic.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # Consumers start reading at once instead of waiting 3 s for others to join.
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+      # --- Storage and memory ---
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # Java memory for Kafka: 1 GB, leaving room on the laptop for Spark.
+      KAFKA_HEAP_OPTS: -Xms1g -Xmx1g
+    volumes:
+      # Messages survive container restarts in a named Docker volume.
+      - kafka-data:/var/lib/kafka/data
+    # Hard limit for the whole container (Java heap + everything else).
+    mem_limit: 1536m
+    healthcheck:
+      # Healthy once the broker answers on port 9092.
+      test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
+volumes:
+  kafka-data:
