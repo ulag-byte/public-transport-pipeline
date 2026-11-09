@@ -95,6 +95,15 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 - **Memory:** Java heap 1 GB, container limit 1.5 GB, leaving room for Spark (decision of 2026-11-02).
 - **Trade-off:** one broker means no fault tolerance. Acceptable: if Kafka is lost, the data is replayed from S3.
 
+## 2026-11-09 Replay producer: one JSON message per entity, original times inside the message
+- **Decision:** `ingestion/replay_producer.py` merges both feeds' archive files into one timeline ordered by our fetch time and sends every GTFS-Realtime entity as one JSON message: one per vehicle (`vehicle_positions`, key `city:vehicle_id`) and one per trip update with its stop predictions as a list inside (`trip_updates`, key `city:trip_id`). Field names match the Parquet tables. `--speed` paces the replay (60 = one day in 24 min, 0 = as fast as possible); `--live` sends the real feeds every 30 s through the same code.
+- **Why one message per entity:** it is GTFS-Realtime's own unit, and one trip's predictions belong together. About 5.4 million messages per day instead of about 70 million (one per stop). Spark splits the stop list into rows.
+- **Rejected:** one message per stop (13x more messages and keys for no benefit).
+- **Duplicates are sent as they are:** the replay delivers exactly what the live feed delivered; removing duplicates is the streaming job's task (Session 8), which can then be tested on realistic input.
+- **Kafka's message timestamp = time of sending.** The topics delete messages older than 24 h by that timestamp; stamping messages with their original (weeks-old) time would make Kafka delete them at once. The original times travel inside the message (`fetched_at`, `feed_timestamp`), and Spark uses them as event time.
+- **Producer settings:** zstd compression (one day of trip updates is about 0.95 GB in Kafka, far below the 5 GB cap), idempotent producer with acks=all (a send retried after a network error is stored only once), 100 ms batching.
+- **Measured:** about 233x real time at full speed (first 400 files, evening), so speed 60 has a large margin.
+
 ## Early October 2026: Verified library versions
 - **Decision:** pin the versions in CLAUDE.md (tested together on Python 3.12).
 - **Why:** gtfs-realtime-bindings 3.0.0 requires protobuf 7+, but dbt requires protobuf below 7; 2.2.0 decodes identically. Dagster chosen over Airflow because Airflow's Docker setup needs at least 4 GB of memory before Kafka and Spark are added.

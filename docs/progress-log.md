@@ -95,3 +95,11 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - tests/test_kafka.py: 3 tests against the real broker (topic settings, running twice, message round trip), each on its own temporary topic; skipped automatically when Kafka is not running. 22 tests in total.
 - Problem: the first test run skipped all Kafka tests although Kafka was running. Cause: on Windows "localhost" is tried as IPv6 first, which costs ~2 s per connection, and the check gave up after 3 s. Fixed by using 127.0.0.1 everywhere (also made the Kafka tests 2x faster).
 - Done-when: Kafka starts with `docker compose -f infra/docker-compose.yml up -d`, a test message is sent and read back, topics survive a container restart.
+
+## 2026-11-09 (Session 6): Replay producer
+- Built ingestion/replay_producer.py: replays archived files (local cache, missing days downloaded from S3) in fetch-time order across both feeds, one JSON message per entity, keyed by city + vehicle or trip ID, paced by --speed; --live streams the real feeds. Original times inside the message, Kafka timestamp = send time (see decisions.md).
+- Moved the hand-built test feeds into tests/feed_builders.py (shared by the decoder and replay tests). 7 new tests: message content and keys, cancelled trip, timeline order, pacing with a fake clock, and a replay into temporary Kafka topics. 29 tests in total.
+- Smoke test: 400 real files at full speed: 15.6 files/s, about 233x real time, 0 errors.
+- Done-when: Tue 2026-10-27 replayed at speed 60 in exactly 24.0 min (at most 0.4 s behind schedule, 0 delivery errors). Kafka holds 1,474,584 vehicle_positions and 3,950,218 trip_updates messages, exactly the entity counts of the Session 4 Parquet tables (two independent paths over the same archive agree). Partitions are evenly filled. On disk: ~100 MB vehicle positions, ~950 MB trip updates (zstd). Kafka used ~680 MB of its 1.5 GB memory limit.
+- Note: Kafka deletes these messages after 24 h (by design). Session 7 replays again as needed.
+- Next: install Java 17 or 21, then Session 7 (Spark consumer). Supervisor report due 16-22 Nov.
