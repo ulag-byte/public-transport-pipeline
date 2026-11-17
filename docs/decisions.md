@@ -104,6 +104,21 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 - **Producer settings:** zstd compression (one day of trip updates is about 0.95 GB in Kafka, far below the 5 GB cap), idempotent producer with acks=all (a send retried after a network error is stored only once), 100 ms batching.
 - **Measured:** about 233x real time at full speed (first 400 files, evening), so speed 60 has a large margin.
 
+## 2026-11-17 Spark runs in Docker, not directly on Windows
+- **Decision:** the Spark job runs in a container built from the official `apache/spark:4.1.3-scala2.13-java21-python3-ubuntu` image (`infra/spark/Dockerfile`), started on demand from `infra/docker-compose.yml`. The Kafka connector JARs (`spark-sql-kafka-0-10_2.13` 4.1.3, its token provider, `kafka-clients` 3.9.1, `commons-pool2` 2.12.1, versions from the connector's Maven POM) are baked into the image and checked against their SHA-1 from Maven Central.
+- **Why:** Spark on Windows cannot write files without Hadoop's `winutils.exe`/`hadoop.dll`, which are only distributed by third parties. The container also needs no Java install on the laptop (it has Java 21) and runs Spark the way a Linux server would.
+- **Consequences:** Kafka got a second listener for containers (`kafka:29092`, not published to the laptop); the project folder is mounted into the container, so output lands in `data/stream/` where DuckDB reads it. The container has Python 3.10 (the laptop has 3.12), so the job's code must stay compatible with 3.10. Spark tests run inside the container and are skipped on the laptop.
+- **Trade-off:** writing through Docker into a Windows folder is slower than native disk access (see the 2026-11-17 throughput note in the progress log).
+- **Rejected:** Spark directly on Windows (unofficial binaries, Java install); a Spark cluster (pointless on one laptop).
+
+## 2026-11-17 Streaming job: restart without loss or duplicates; rejected rows kept
+- **Decision:** `streaming/process_feeds.py` reads both topics and processes them in micro-batches with `foreachBatch`. Each batch writes into its own `batch=<id>` folder with dynamic partition overwrite. The checkpoint records each batch's Kafka offsets before it runs and its completion after.
+- **Why (exactly-once output):** after a crash, Spark runs the unfinished batch again with the same offsets and the same batch id, and the overwrite replaces anything half-written instead of adding to it. Tested: killing the job in the middle of batch 5 and restarting gave output identical to the batch decoder of Session 4 (counts, row-by-row and exact checksums).
+- **Rejected:** Spark's built-in file sink. It is also exactly-once, but only for readers that use its `_spark_metadata` log; DuckDB and dbt read the Parquet files directly and would see leftover files of an interrupted batch as duplicates.
+- **Parsing:** every JSON field is read as text and converted with `try_cast`, because Spark 4's ANSI mode stops the whole job on one bad value with a plain cast. A value that does not convert becomes a reason for rejection, not a crash. Timestamps are converted from Unix seconds in UTC (`spark.sql.session.timeZone=UTC`), and `date` is the UTC date of `fetched_at`.
+- **Rejected rows:** rows that fail a check (invalid JSON, missing city or fetched_at, a value that does not convert, missing or impossible coordinates) go to `data/stream/rejected/` with the reason and the original JSON, so the share of rejected data can be reported later. On Oct 27 no real row was rejected; the rules are proven by tests with deliberately broken input.
+- **Trade-offs:** every batch makes new small folders; in a long live run these would need compacting later. `maxOffsetsPerTrigger` (300,000 messages) bounds the memory per batch.
+
 ## Early October 2026: Verified library versions
 - **Decision:** pin the versions in CLAUDE.md (tested together on Python 3.12).
 - **Why:** gtfs-realtime-bindings 3.0.0 requires protobuf 7+, but dbt requires protobuf below 7; 2.2.0 decodes identically. Dagster chosen over Airflow because Airflow's Docker setup needs at least 4 GB of memory before Kafka and Spark are added.

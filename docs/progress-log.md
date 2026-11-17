@@ -103,3 +103,15 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - Done-when: Tue 2026-10-27 replayed at speed 60 in exactly 24.0 min (at most 0.4 s behind schedule, 0 delivery errors). Kafka holds 1,474,584 vehicle_positions and 3,950,218 trip_updates messages, exactly the entity counts of the Session 4 Parquet tables (two independent paths over the same archive agree). Partitions are evenly filled. On disk: ~100 MB vehicle positions, ~950 MB trip updates (zstd). Kafka used ~680 MB of its 1.5 GB memory limit.
 - Note: Kafka deletes these messages after 24 h (by design). Session 7 replays again as needed.
 - Next: install Java 17 or 21, then Session 7 (Spark consumer). Supervisor report due 16-22 Nov.
+
+## 2026-11-16: Schedule
+- No sessions in the week of 9-15 Nov. Plan: Sessions 7 and 8 on 17 Nov, Session 9 later that week, Session 10 on ~23 Nov. The streaming milestone moves from 22 Nov to about 24 Nov; the optional weather session (16) is dropped to absorb the delay.
+
+## 2026-11-17 (Session 7): Spark streaming job
+- Decision: Spark runs in Docker (official Spark 4.1.3 image with Java 21), not on Windows; rejected rows are kept in their own table (decisions.md).
+- Built infra/spark/Dockerfile (Kafka connector JARs pinned and checksum-checked), a `spark` service in docker-compose.yml (started on demand), a second Kafka listener for containers (kafka:29092), and streaming/process_feeds.py (Kafka -> parse with explicit schema -> try_cast -> one row per stop -> checks -> Parquet per city / UTC date / batch, rejected rows separately, checkpointed).
+- tests/test_process_feeds.py: 5 tests run inside the Spark container (typing and UTC, bad rows rejected with the right reason, one row per stop including a cancelled trip, one bad stop rejects only that stop, re-running a batch replaces it). On the laptop they are skipped. 34 tests in total.
+- Problems: the container's PYTHONPATH replaced the image's PySpark path (fixed by listing both); broken JSON produced a long list of reasons (now one reason, "invalid JSON").
+- Done-when (restart test): replayed Oct 27 into empty topics at full speed (6.4 min, 5,424,802 messages). Started the Spark job, killed the container while batch 5 was running (5 batches finished), restarted it. Result: 19 batches, 1,474,584 vehicle rows and 69,037,798 stop rows, exactly the Session 4 numbers; 0 duplicates; vehicle positions identical row by row; trip update checksums identical (exact integer sums). 0 real rows rejected. A second run with nothing new exits cleanly and writes nothing.
+- Throughput: about 2.3 min per batch of 300,000 messages (~2,200 messages/s, ~30,000 stop rows/s); a full day takes about 45 min, ~30x real time. Likely bottleneck: writing Parquet through Docker into a Windows folder. To measure properly in Session 17.
+- Note: PowerShell 5.1 reports a program's stderr lines (Spark's log warnings) as errors and exit code 255; Spark's real exit code was 0.

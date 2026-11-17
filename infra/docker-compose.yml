@@ -25,16 +25,19 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
 
       # --- Network ---
-      # Port 9092: producers and consumers (our Python code, Spark).
+      # Port 9092 (PLAINTEXT): clients on the laptop (our Python scripts).
+      # Port 29092 (DOCKER): clients in other containers (Spark). Not published
+      #   to the laptop; containers reach it by the service name "kafka".
       # Port 9093: the controller, used only inside the container.
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      # The address Kafka tells clients to connect to. Our clients run on the
-      # laptop itself. 127.0.0.1, not "localhost": on Windows "localhost" is
-      # tried as IPv6 (::1) first, which the IPv4-only port above doesn't
-      # answer, so every connection lost ~2 s before falling back.
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:9092
+      KAFKA_LISTENERS: PLAINTEXT://:9092,DOCKER://:29092,CONTROLLER://:9093
+      # The address Kafka tells each kind of client to connect to.
+      # 127.0.0.1, not "localhost": on Windows "localhost" is tried as IPv6
+      # (::1) first, which the IPv4-only port above doesn't answer, so every
+      # connection lost ~2 s before falling back.
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:9092,DOCKER://kafka:29092
       # No encryption or passwords: the broker is only reachable from this laptop.
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,DOCKER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
 
       # --- One broker, so every replication factor is 1 ---
       # (Kafka's internal topics default to 3 copies, which needs 3 brokers.)
@@ -67,6 +70,33 @@ services:
       retries: 10
       start_period: 15s
     restart: unless-stopped
+
+  spark:
+    # Spark 4.1.3 + Kafka connector (infra/spark/Dockerfile). Only started on
+    # demand (profile "spark"), not by a plain "up":
+    #   docker compose -f infra/docker-compose.yml run --rm spark                  run the streaming job
+    #   docker compose -f infra/docker-compose.yml run --rm spark python3 -m pytest tests/test_process_feeds.py
+    profiles: ["spark"]
+    build: ./spark
+    image: transit-spark:4.1.3
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Our code, plus the PySpark and Py4J libraries that come with the image.
+      PYTHONPATH: /opt/project:/opt/spark/python/lib/pyspark.zip:/opt/spark/python/lib/py4j-0.10.9.9-src.zip
+    volumes:
+      # The whole project, so the job reads its code from here and writes
+      # data/stream/ and checkpoints/ onto the laptop (where DuckDB reads them).
+      - ..:/opt/project
+    working_dir: /opt/project
+    ports:
+      # Spark's web UI (jobs, batches, timings), on this laptop only.
+      - "127.0.0.1:4040:4040"
+    # Spark gets 3 GB of Java memory (set in the job); the rest is Python and overhead.
+    mem_limit: 5g
+    command: ["python3", "-m", "streaming.process_feeds"]
 
 volumes:
   kafka-data:
