@@ -1,7 +1,8 @@
 """Spark Structured Streaming job: Kafka messages -> clean Parquet tables.
 
 Reads the vehicle_positions and trip_updates topics (filled by
-ingestion/replay_producer.py), and for every micro-batch:
+ingestion/replay_producer.py), first removes duplicate and too-late messages
+(see "Duplicates and late data" below), and for every micro-batch:
   1. parses the JSON with an explicit schema (every field read as text first),
   2. converts the fields to their types with try_cast (Spark 4's ANSI mode
      would stop the whole job on one bad value with a plain cast); Unix seconds
@@ -26,18 +27,37 @@ Restart without losing or duplicating data:
     them (dynamic partition overwrite), so a re-run replaces a half-written
     batch instead of adding to it.
 
+Duplicates and late data:
+  - A duplicate is a message with the same topic, city, entity_id and
+    feed_timestamp as one already seen: the same feed content fetched twice
+    (the feed was not updated between two fetches) or sent twice.
+  - Event time is fetched_at (when our collector downloaded the feed). Spark
+    remembers the keys it has seen (state, stored in the checkpoint) and
+    forgets a key once the watermark has passed it. Each topic's watermark is
+    its newest fetched_at minus --watermark (default 10 minutes); the job uses
+    the lowest of the two.
+  - A message whose fetched_at is older than the watermark arrives too late:
+    Spark drops it. The number dropped is printed after every batch.
+  - Messages that cannot be placed in event time (not JSON, no city, entity_id
+    or fetched_at, or fetched_at later than the Kafka send time) skip this step,
+    so they can neither move the watermark nor be lost; the checks below then
+    send them to the rejected table.
+
 Usage (inside the Spark container, see infra/docker-compose.yml):
     python3 -m streaming.process_feeds                  run until stopped
     python3 -m streaming.process_feeds --available-now  process what is in Kafka now, then stop
 """
 
 import argparse
+import functools
+import json
 import os
 import sys
 
-from pyspark.sql import SparkSession
+from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
+from pyspark.sql.streaming import StreamingQueryListener
 
 BOOTSTRAP_SERVERS = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "kafka:29092")
 OUTPUT_DIR = os.environ.get("STREAM_OUTPUT_DIR", "data/stream")
@@ -45,6 +65,22 @@ CHECKPOINT_DIR = os.environ.get("STREAM_CHECKPOINT_DIR", "checkpoints/process_fe
 
 # Topic -> output table.
 TOPIC_TABLES = {"vehicle_positions": "vehicle_positions", "trip_updates": "trip_update_stop_times"}
+
+# How late (in fetched_at time) a message may arrive and still be processed.
+WATERMARK_DELAY = "10 minutes"
+
+# fetched_at may be at most this much later than the Kafka send time (clock
+# differences); more means the time is wrong, since a feed is sent after it is fetched.
+CLOCK_TOLERANCE = "INTERVAL 1 MINUTE"
+
+# Columns of Spark's Kafka source that this job uses.
+KAFKA_SCHEMA = T.StructType([
+    T.StructField("topic", T.StringType()),
+    T.StructField("partition", T.IntegerType()),
+    T.StructField("offset", T.LongType()),
+    T.StructField("timestamp", T.TimestampType()),
+    T.StructField("value", T.BinaryType()),
+])
 
 # Field -> type after conversion. "timestamp" fields arrive as Unix seconds.
 # Fields not listed stay text.
@@ -134,6 +170,8 @@ def checked(df, types, extra_problems):
     problems = [
         F.when(F.col("city").isNull(), F.lit("missing city")),
         F.when(F.col("fetched_at").isNull(), F.lit("missing fetched_at")),
+        F.when(fetched_after_sending(convert("fetched_at", "timestamp"), F.col("kafka_timestamp")),
+               F.lit("fetched_at after kafka_timestamp")),
         *conversion_problems(types),
         *extra_problems,
     ]
@@ -145,6 +183,88 @@ def checked(df, types, extra_problems):
         *[convert(name, t).alias(name) for name, t in types.items()],
         reason.alias("reason"),
     )
+
+
+def fetched_after_sending(fetched_at, kafka_timestamp):
+    """True if a message claims to be fetched after it was sent: its time is wrong."""
+    return fetched_at > kafka_timestamp + F.expr(CLOCK_TOLERANCE)
+
+
+def deduplicated(topic_streams, delay=WATERMARK_DELAY):
+    """Streaming Kafka rows, one stream per topic -> one stream without
+    duplicates and too-late messages.
+
+    Each topic gets its own watermark, and Spark uses the lowest of them
+    (spark.sql.streaming.multipleWatermarkPolicy = min). With one shared
+    watermark, a topic that is read ahead in event time (normal when catching
+    up a backlog: Spark reads by message count, and the feeds have different
+    message rates over the day) would make the other topic's messages look late."""
+    return functools.reduce(DataFrame.unionByName, [deduplicated_topic(s, delay) for s in topic_streams])
+
+
+def deduplicated_topic(kafka_df, delay):
+    """One topic's stream -> the same rows without duplicates and too-late messages.
+
+    Only the key fields are read from the JSON here; the full parsing and
+    checks happen per micro-batch in split_batch()."""
+    value = F.col("value").cast("string")
+
+    def field(name):
+        return F.get_json_object(value, f"$.{name}")
+
+    fetched_at = F.timestamp_seconds(field("fetched_at").try_cast("bigint"))
+    keys = kafka_df.select(
+        *KAFKA_SCHEMA.names,
+        field("city").alias("key_city"),
+        field("entity_id").alias("key_entity_id"),
+        # Without a feed timestamp only identical fetches count as duplicates.
+        F.coalesce(field("feed_timestamp"), F.concat(F.lit("fetched "), field("fetched_at"))).alias("key_feed_time"),
+        fetched_at.alias("event_time"),
+    )
+    placeable = (
+        F.col("key_city").isNotNull() & F.col("key_entity_id").isNotNull() & F.col("event_time").isNotNull()
+        & ~fetched_after_sending(F.col("event_time"), F.col("timestamp"))
+    )
+    unique = (
+        keys.filter(placeable)
+        .withWatermark("event_time", delay)
+        .dropDuplicatesWithinWatermark(["topic", "key_city", "key_entity_id", "key_feed_time"])
+    )
+    # coalesce(..., False): a NULL condition (e.g. no JSON at all) counts as not placeable.
+    unplaceable = keys.filter(~F.coalesce(placeable, F.lit(False)))
+    return unique.select(*KAFKA_SCHEMA.names).unionByName(unplaceable.select(*KAFKA_SCHEMA.names))
+
+
+def progress_summary(progress):
+    """One log line from a streaming progress report (its JSON as a dict)."""
+    ops = [op for op in progress.get("stateOperators", []) if op.get("operatorName", "").startswith("dedup")]
+    duplicates = sum(op.get("customMetrics", {}).get("numDroppedDuplicateRows", 0) for op in ops)
+    late = sum(op.get("numRowsDroppedByWatermark", 0) for op in ops)
+    keys = sum(op.get("numRowsTotal", 0) for op in ops)
+    # Each source row is counted once per branch that reads it (deduplicated and
+    # unplaceable), so numInputRows is twice the number of Kafka messages.
+    messages = progress["numInputRows"] // 2
+    return (
+        f"batch {progress['batchId']}: {messages:,} messages in, {duplicates:,} duplicates dropped, "
+        f"{late:,} too late dropped, {keys:,} keys remembered, "
+        f"watermark {progress.get('eventTime', {}).get('watermark', '-')}"
+    )
+
+
+class ProgressLogger(StreamingQueryListener):
+    """Prints progress_summary() after every micro-batch."""
+
+    def onQueryStarted(self, event):
+        pass
+
+    def onQueryProgress(self, event):
+        print(progress_summary(json.loads(event.progress.json)), flush=True)
+
+    def onQueryIdle(self, event):
+        pass
+
+    def onQueryTerminated(self, event):
+        pass
 
 
 def kafka_columns():
@@ -257,6 +377,8 @@ def spark_session(app_name="process_feeds"):
         .config("spark.sql.sources.partitionOverwriteMode", "dynamic")
         # A laptop has a few cores; the default of 200 shuffle tasks is for clusters.
         .config("spark.sql.shuffle.partitions", "8")
+        # Several watermarks (one per topic): use the lowest (Spark's default, set to be explicit).
+        .config("spark.sql.streaming.multipleWatermarkPolicy", "min")
         # No _SUCCESS marker files in the output folders.
         .config("spark.hadoop.mapreduce.fileoutputcommitter.marksuccessfuljobs", "false")
         .getOrCreate()
@@ -269,22 +391,28 @@ def main():
                         help="process everything in Kafka now, then stop")
     parser.add_argument("--trigger-seconds", type=int, default=30, help="seconds between micro-batches")
     parser.add_argument("--max-offsets", type=int, default=300_000,
-                        help="at most this many Kafka messages per micro-batch (bounds memory)")
+                        help="at most this many Kafka messages per topic per micro-batch (bounds memory)")
+    parser.add_argument("--watermark", default=WATERMARK_DELAY,
+                        help=f"how late a message may arrive, in fetched_at time (default {WATERMARK_DELAY})")
     args = parser.parse_args()
 
     spark = spark_session()
     spark.sparkContext.setLogLevel("WARN")
+    spark.streams.addListener(ProgressLogger())
 
-    stream = (
+    # One reader per topic, so each topic has its own watermark (see deduplicated()).
+    streams = [
         spark.readStream.format("kafka")
         .option("kafka.bootstrap.servers", BOOTSTRAP_SERVERS)
-        .option("subscribe", ",".join(TOPIC_TABLES))
+        .option("subscribe", topic)
         # A new job (no checkpoint yet) starts at the oldest message Kafka still has.
         .option("startingOffsets", "earliest")
         .option("maxOffsetsPerTrigger", args.max_offsets)
         .load()
-    )
-    writer = stream.writeStream.foreachBatch(write_batch).option("checkpointLocation", CHECKPOINT_DIR)
+        for topic in TOPIC_TABLES
+    ]
+    writer = (deduplicated(streams, args.watermark).writeStream
+              .foreachBatch(write_batch).option("checkpointLocation", CHECKPOINT_DIR))
     writer = writer.trigger(availableNow=True) if args.available_now else \
         writer.trigger(processingTime=f"{args.trigger_seconds} seconds")
 

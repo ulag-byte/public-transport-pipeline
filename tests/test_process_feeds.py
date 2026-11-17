@@ -158,3 +158,148 @@ def test_rerunning_a_batch_replaces_it_instead_of_adding(spark, tmp_path):
     assert written.count() == 6
     assert sorted(r.batch for r in written.select("batch").distinct().collect()) == [7, 8]
     assert written.filter("city = 'city_a' AND date = '2026-10-27'").count() == 6
+
+
+def test_fetched_after_sending_is_rejected(spark):
+    sent = int(datetime(2026, 11, 17, 18, 0, tzinfo=timezone.utc).timestamp())   # kafka_rows' send time
+    result = tables(spark, [
+        ("vehicle_positions", vehicle(entity_id="future", fetched_at=sent + 3600)),
+        ("vehicle_positions", vehicle(entity_id="clock", fetched_at=sent + 30)),    # within the tolerance
+    ])
+
+    assert [r.entity_id for r in result["vehicle_positions"]] == ["clock"]
+    assert [r.reason for r in result["rejected"]] == ["fetched_at after kafka_timestamp"]
+
+
+def test_progress_summary():
+    from streaming.process_feeds import progress_summary
+
+    line = progress_summary({
+        "batchId": 4, "numInputRows": 600000, "eventTime": {"watermark": "2026-10-27T11:50:23.000Z"},
+        "stateOperators": [
+            {"operatorName": "dedupeWithinWatermark", "numRowsTotal": 11000,
+             "numRowsDroppedByWatermark": 2, "customMetrics": {"numDroppedDuplicateRows": 7}},
+            {"operatorName": "dedupeWithinWatermark", "numRowsTotal": 30000,
+             "numRowsDroppedByWatermark": 0, "customMetrics": {"numDroppedDuplicateRows": 1}},
+        ],
+    })
+    assert line == ("batch 4: 300,000 messages in, 8 duplicates dropped, 2 too late dropped, "
+                    "41,000 keys remembered, watermark 2026-10-27T11:50:23.000Z")
+
+
+class Stream:
+    """The real job's steps (deduplicated -> write_batch) on a file source
+    instead of Kafka. add() puts new messages in; run() processes everything
+    new and stops, keeping state (seen keys, watermark) in the checkpoint like
+    the real job."""
+
+    def __init__(self, spark, tmp_path, delay="10 minutes"):
+        from streaming.process_feeds import TOPIC_TABLES
+
+        self.spark, self.delay, self.offset = spark, delay, 0
+        self.output, self.checkpoint = str(tmp_path / "output"), str(tmp_path / "checkpoint")
+        # One source folder per topic, like the job's one Kafka reader per topic.
+        self.sources = {topic: tmp_path / "source" / topic for topic in TOPIC_TABLES}
+        for folder in self.sources.values():
+            folder.mkdir(parents=True)
+        self.progress = []
+
+    def add(self, messages):
+        df = kafka_rows(self.spark, messages)
+        # Unique offsets, like Kafka (kafka_rows numbers from 0 each time).
+        df = df.withColumn("offset", df["offset"] + self.offset)
+        self.offset += len(messages)
+        for topic, folder in self.sources.items():
+            df.filter(df["topic"] == topic).write.mode("append").parquet(str(folder))
+
+    def run(self):
+        from streaming.process_feeds import KAFKA_SCHEMA, deduplicated, write_batch
+
+        streams = [self.spark.readStream.schema(KAFKA_SCHEMA).parquet(str(f)) for f in self.sources.values()]
+        query = (
+            deduplicated(streams, self.delay)
+            .writeStream.foreachBatch(lambda df, batch_id: write_batch(df, batch_id, output_dir=self.output))
+            .option("checkpointLocation", self.checkpoint)
+            .trigger(availableNow=True)
+            .start()
+        )
+        query.awaitTermination()
+        self.progress += query.recentProgress
+
+    def rows(self, table):
+        return self.spark.read.parquet(f"{self.output}/{table}").collect()
+
+    def total(self, metric):
+        """Sum of a dedup metric over all batches run so far."""
+        def value(op):
+            return op.numRowsDroppedByWatermark if metric == "late" else \
+                op.customMetrics.get("numDroppedDuplicateRows", 0)
+        return sum(value(op) for p in self.progress for op in p.stateOperators)
+
+
+def minutes(m):
+    """Unix seconds, m minutes after T0."""
+    return int(T0 + 60 * m)
+
+
+def test_duplicates_and_late_messages_are_dropped(spark, tmp_path):
+    stream = Stream(spark, tmp_path)
+
+    # Batch 1 at about T0. v1's feed was fetched twice without changing (same
+    # feed_timestamp): a duplicate. The trip update e1 shares entity id "v1"
+    # but is another topic, so it is not a duplicate. One message is not JSON.
+    stream.add([
+        ("vehicle_positions", vehicle(entity_id="v1", fetched_at=minutes(0), feed_timestamp=minutes(0) - 3)),
+        ("vehicle_positions", vehicle(entity_id="v1", fetched_at=minutes(0.5), feed_timestamp=minutes(0) - 3)),
+        ("vehicle_positions", vehicle(entity_id="v2", fetched_at=minutes(0.5), feed_timestamp=minutes(0.5) - 2)),
+        ("trip_updates", trip_update([stop(1, "S1", minutes(5))], entity_id="v1",
+                                     fetched_at=minutes(0), feed_timestamp=minutes(0) - 3)),
+        ("vehicle_positions", "{not json"),
+    ])
+    stream.run()
+    # Watermark now: newest fetched_at (0.5 min) - 10 min = -9.5 min.
+
+    # Batch 2. v1 again with a new feed_timestamp: new data. The batch-1
+    # duplicate arrives once more: dropped using the remembered key. v3 is
+    # 5 minutes late (after the watermark): kept. v4 is 15 minutes late (before
+    # the watermark): dropped. "future" claims a fetch time in 2030: rejected,
+    # and it must not move the watermark.
+    stream.add([
+        ("vehicle_positions", vehicle(entity_id="v1", fetched_at=minutes(20), feed_timestamp=minutes(20) - 3)),
+        ("vehicle_positions", vehicle(entity_id="v1", fetched_at=minutes(1), feed_timestamp=minutes(0) - 3)),
+        ("vehicle_positions", vehicle(entity_id="v3", fetched_at=minutes(-5), feed_timestamp=minutes(-5) - 3)),
+        ("vehicle_positions", vehicle(entity_id="v4", fetched_at=minutes(-15), feed_timestamp=minutes(-15) - 3)),
+        ("vehicle_positions", vehicle(entity_id="future", fetched_at=minutes(60 * 24 * 1500))),
+    ])
+    stream.run()
+    # Watermark now: 20 - 10 = 10 min (not 2030 minus 10 minutes).
+
+    # Batch 3: v5 is 5 minutes behind the newest message: still accepted.
+    stream.add([("vehicle_positions", vehicle(entity_id="v5", fetched_at=minutes(15), feed_timestamp=minutes(15) - 3))])
+    stream.run()
+
+    kept = sorted((r.entity_id, int(r.fetched_at.timestamp() - T0) // 60) for r in stream.rows("vehicle_positions"))
+    assert kept == [("v1", 0), ("v1", 20), ("v2", 0), ("v3", -5), ("v5", 15)]
+    assert [r.entity_id for r in stream.rows("trip_update_stop_times")] == ["v1"]
+    assert sorted(r.reason for r in stream.rows("rejected")) == ["fetched_at after kafka_timestamp", "invalid JSON"]
+    assert stream.total("duplicates") == 2
+    assert stream.total("late") == 1
+
+
+def test_a_topic_read_ahead_does_not_make_the_other_late(spark, tmp_path):
+    """Found in the full-day run: with one shared watermark, vehicle positions
+    read an hour ahead made trip updates of the same time look late. Each topic
+    has its own watermark and the lowest one counts."""
+    stream = Stream(spark, tmp_path)
+    stream.add([
+        ("vehicle_positions", vehicle(entity_id=f"v{m}", fetched_at=minutes(m), feed_timestamp=minutes(m)))
+        for m in (0, 30, 60)
+    ] + [("trip_updates", trip_update([], entity_id="e0", fetched_at=minutes(0), feed_timestamp=minutes(0)))])
+    stream.run()
+    # Vehicles are at 60 min, trip updates only at 0 min.
+    stream.add([("trip_updates", trip_update([], entity_id="e5", fetched_at=minutes(5), feed_timestamp=minutes(5)))])
+    stream.run()
+
+    assert sorted(r.entity_id for r in stream.rows("trip_update_stop_times")) == ["e0", "e5"]
+    assert len(stream.rows("vehicle_positions")) == 3
+    assert stream.total("late") == 0
