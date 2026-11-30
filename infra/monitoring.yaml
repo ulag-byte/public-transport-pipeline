@@ -1,0 +1,143 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Transit collector monitoring and email alerts
+
+Parameters:
+  AlertEmail:
+    Type: String
+    NoEcho: true
+  ArchiveBucket:
+    Type: String
+    Default: transit-pipeline-raw-161464500203
+  InstanceId:
+    Type: String
+    Default: i-087f7873326051e0f
+  MetricNamespace:
+    Type: String
+    Default: TransitPipeline
+
+Resources:
+  Alerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+
+  # Can list the archive, but not read or change it.
+  CheckRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: collector-check
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub arn:${AWS::Partition}:s3:::${ArchiveBucket}
+                Condition:
+                  StringLike: {"s3:prefix": raw/*}
+              - Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: "*"
+                Condition:
+                  StringEquals: {"cloudwatch:namespace": !Ref MetricNamespace}
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt CheckLogs.Arn
+
+  CheckLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/transit-collector-check
+      RetentionInDays: 30
+
+  CheckFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: CheckLogs
+    Properties:
+      FunctionName: transit-collector-check
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: collector_check.handler
+      Code: ../build/monitoring
+      Role: !GetAtt CheckRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Environment:
+        Variables:
+          BUCKET: !Ref ArchiveBucket
+          METRIC_NAMESPACE: !Ref MetricNamespace
+
+  CheckSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(5 minutes)
+      Targets:
+        - Id: check
+          Arn: !GetAtt CheckFunction.Arn
+
+  CheckSchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CheckFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt CheckSchedule.Arn
+
+  FeedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: transit-feeds-unhealthy
+      AlarmDescription: A feed is stopped, empty or frozen, or the check itself is not running. See the transit-collector-check logs.
+      Namespace: !Ref MetricNamespace
+      MetricName: UnhealthyFeeds
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: breaching    # no metric = the check is broken
+      AlarmActions: [!Ref Alerts]
+      OKActions: [!Ref Alerts]
+
+  # Email only: AWS recovers the instance itself (default auto-recovery).
+  SystemAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: transit-collector-hardware
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_System
+      Dimensions:
+        - {Name: InstanceId, Value: !Ref InstanceId}
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions: [!Ref Alerts]
+      OKActions: [!Ref Alerts]
+
+  InstanceAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: transit-collector-os
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_Instance
+      Dimensions:
+        - {Name: InstanceId, Value: !Ref InstanceId}
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Ref Alerts
+        - !Sub arn:${AWS::Partition}:automate:${AWS::Region}:ec2:reboot
+      OKActions: [!Ref Alerts]

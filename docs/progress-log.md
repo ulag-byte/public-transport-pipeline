@@ -124,3 +124,14 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - Done-when (full-day test after the fix): Oct 27 replayed at full speed (7.2 min), streaming job with --available-now: 14 batches in 35.8 min, 1,474,584 vehicle rows and 69,037,798 stop rows, exactly the Session 4 numbers; vehicle rows identical row by row, trip update exact integer checksums equal; 0 duplicates, 0 too-late, 0 rejected (this day has no duplicate files). Up to 1.5 million keys remembered while catching up.
 - Test output folders data/stream_s8, data/stream_s8b and their checkpoints are local only (ignored by git) and can be deleted.
 - Next: Session 9 (delay calculation). Supervisor report to send.
+- Correction (2026-11-30): the kill-and-restart test was done with the Session 7 version only, not after deduplication state was added. Also, the job reads every Kafka message twice (two branches), and the log halves the count. Both to be handled in Session 10.
+
+## 2026-11-30: Collector monitoring (extra session)
+- Schedule: no sessions 19-29 Nov. Nothing is skipped, weather included: 12 sessions until 20 Dec, 4 a week.
+- Archive scan: both feeds complete since 26 Oct apart from a few missed rounds (largest gap 66 s), no repeated files, one empty file (trip updates, 30 Oct 06:17 UTC). Tiny files at night are normal.
+- Built monitoring/collector_check.py (stopped / empty / frozen), monitoring/build_package.py and infra/monitoring.yaml (Lambda, EventBridge, CloudWatch alarms, SNS). 15 new tests.
+- Checked: laptop tests pass (Kafka and Spark tests skipped, code unchanged); on the real archive the check reports healthy now and "stopped" for a time one hour ahead.
+- Deployed (stack transit-monitoring, 19:01 UTC). The first three scheduled checks ran 5 minutes apart and found 0 problems (95 MB memory, about 0.4 s each); all three alarms are OK and the email subscription is confirmed.
+- Right after the deployment the feed alarm fired by itself (no metric yet = failure) and went back to OK after the first check; CloudWatch sent both notifications to SNS. So the alarm and its missing-data rule work; a real feed failure was only tested with a fake S3.
+- Not done: no live failure test (student's decision).
+- Next: daily timetable archive (Lambda). Supervisor report due by 6 Dec.
