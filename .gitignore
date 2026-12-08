@@ -30,6 +30,10 @@ metastore_db/
 .dagster/
 logs/
 
+# --- Thesis drafts (local only) ---
+docs/srs-draft.docx
+~$*.docx
+
 # --- Editor / OS / personal settings ---
 .vscode/
 .idea/
