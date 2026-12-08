@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Transit collector monitoring and email alerts
+Description: Transit collector monitoring, email alerts and static GTFS archive
 
 Parameters:
   AlertEmail:
@@ -66,7 +66,7 @@ Resources:
       Runtime: python3.12
       Architectures: [arm64]
       Handler: collector_check.handler
-      Code: ../build/monitoring
+      Code: ../build/lambda
       Role: !GetAtt CheckRole.Arn
       Timeout: 30
       MemorySize: 256
@@ -104,6 +104,97 @@ Resources:
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: breaching    # no metric = the check is broken
+      AlarmActions: [!Ref Alerts]
+      OKActions: [!Ref Alerts]
+
+  # Can add and read timetable copies only, not the realtime archive.
+  ArchiveRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: static-archive
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub arn:${AWS::Partition}:s3:::${ArchiveBucket}
+                Condition:
+                  StringLike: {"s3:prefix": raw/city=*/feed=static_gtfs/*}
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub arn:${AWS::Partition}:s3:::${ArchiveBucket}/raw/city=*/feed=static_gtfs/*
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt ArchiveLogs.Arn
+
+  ArchiveLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/transit-static-archive
+      RetentionInDays: 30
+
+  ArchiveFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: ArchiveLogs
+    Properties:
+      FunctionName: transit-static-archive
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: static_archive.handler
+      Code: ../build/lambda
+      Role: !GetAtt ArchiveRole.Arn
+      Timeout: 300
+      MemorySize: 512
+      Environment:
+        Variables:
+          BUCKET: !Ref ArchiveBucket
+
+  # No automatic retries: the next hourly run tries again.
+  ArchiveRetries:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref ArchiveFunction
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 0
+
+  ArchiveSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(1 hour)
+      Targets:
+        - Id: archive
+          Arn: !GetAtt ArchiveFunction.Arn
+
+  ArchiveSchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ArchiveFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt ArchiveSchedule.Arn
+
+  ArchiveAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: transit-static-archive-failing
+      AlarmDescription: The timetable download failed twice in a row. See the transit-static-archive logs.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - {Name: FunctionName, Value: !Ref ArchiveFunction}
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
       AlarmActions: [!Ref Alerts]
       OKActions: [!Ref Alerts]
 

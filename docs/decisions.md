@@ -141,6 +141,15 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 - **Why CloudFormation:** the setup is reviewable, repeatable and removable. Trade-off: one more tool to learn.
 - **Rejected:** a heartbeat metric sent by the collector (needs a change on the server and does not look at the files themselves).
 
+## 2026-12-08 Timetable archive in S3, checked every hour
+- **Decision:** a second Lambda (`collector/static_archive.py`), run every hour, saves each enabled city's static GTFS zip unchanged to `raw/city=<city>/feed=static_gtfs/date=<UTC date>/<UTC time>.zip` when it has changed. Same bucket and layout as the realtime archive (design rule 5).
+- **Why:** MBTA publishes a new timetable every 2-6 days (11 versions between 23 Oct and 7 Dec), and only the version loaded on 2 Nov was kept. Each delay must be compared with the timetable valid on that day.
+- **Why hourly, not daily:** a version can be replaced within days, and a daily check could miss one. A conditional request (If-None-Match / If-Modified-Since, standard HTTP) makes an unchanged check cost one small response ("304 Not Modified") instead of a 37 MB download. A SHA-256 comparison also skips identical bytes served with new headers.
+- **Failures:** no automatic retries (the next hour retries); an alarm emails after two failed hours in a row. One failing city does not stop the others.
+- **Permissions:** the Lambda can add and read timetable files only, not the realtime archive.
+- **Not covered:** a version replaced within the same hour. The days before this archive (26 Oct - 8 Dec) are filled once from MBTA's own archive of past versions (Session 9); that list is MBTA's own format, not standard GTFS, so it stays a documented one-off step, not pipeline code.
+- **Next:** the loader reads the timetables from this archive instead of downloading them itself (Session 9).
+
 ## Early October 2026: Verified library versions
 - **Decision:** pin the versions in CLAUDE.md (tested together on Python 3.12).
 - **Why:** gtfs-realtime-bindings 3.0.0 requires protobuf 7+, but dbt requires protobuf below 7; 2.2.0 decodes identically. Dagster chosen over Airflow because Airflow's Docker setup needs at least 4 GB of memory before Kafka and Spark are added.

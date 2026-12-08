@@ -135,3 +135,11 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - Right after the deployment the feed alarm fired by itself (no metric yet = failure) and went back to OK after the first check; CloudWatch sent both notifications to SNS. So the alarm and its missing-data rule work; a real feed failure was only tested with a fake S3.
 - Not done: no live failure test (student's decision).
 - Next: daily timetable archive (Lambda). Supervisor report due by 6 Dec.
+
+## 2026-12-08: Timetable archive (extra session)
+- No sessions 1-7 Dec. Plan to 20 Dec: one session a day, two on 12 and 13 Dec, buffer 17-20 Dec; nothing skipped.
+- Found: MBTA publishes a new timetable every 2-6 days; the current one is "Winter 2027" (7 Dec). MBTA's own archive of past versions covers every day since 26 Oct.
+- Built collector/static_archive.py (hourly, conditional download, saved only when changed) and added it to infra/monitoring.yaml with an alarm. monitoring/build_package.py became infra/build_lambda.py (one package for both Lambdas, config as cities.json). 6 new tests; 46 laptop tests pass.
+- Checked against the real MBTA server without saving: the full download is 36.9 MB, and a repeated request returns 304 Not Modified.
+- Deployed: the first run saved "Winter 2027" (36.9 MB, 1.6 s, 149 MB memory; same SHA-256 as the laptop download), the second returned "not modified" and saved nothing. All four alarms OK; the monitoring check keeps working with the new package.
+- Next: Session 9 (delay calculation), starting with filling the timetable gap from MBTA's archive. Supervisor report overdue (was due by 6 Dec).

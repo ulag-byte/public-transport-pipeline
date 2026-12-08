@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from monitoring import build_package, collector_check
+from infra import build_lambda
+from monitoring import collector_check
 from monitoring.collector_check import feed_problem, find_problems
 
 NOW = datetime(2026, 11, 30, 12, 0, 10, tzinfo=timezone.utc)
@@ -69,9 +70,9 @@ def test_midnight_reads_both_dates(etag, expected):
 @pytest.mark.parametrize("age_minutes, expected", [(0, 0), (60, 1)])
 def test_package_and_handler_send_the_metric(tmp_path, monkeypatch, age_minutes, expected):
     cities = {"city_a": {"realtime_feeds": {"vehicle_positions": "https://a.example"}}}
-    build_package.build(tmp_path, cities)
-    assert (tmp_path / "collector_check.py").exists()
-    assert json.loads((tmp_path / "feeds.json").read_text()) == FEEDS[:1]
+    build_lambda.build(tmp_path, cities)
+    assert (tmp_path / "collector_check.py").exists() and (tmp_path / "static_archive.py").exists()
+    assert json.loads((tmp_path / "cities.json").read_text()) == cities
 
     sent = []
 

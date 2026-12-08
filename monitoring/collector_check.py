@@ -52,9 +52,10 @@ def find_problems(s3, bucket, feeds, now):
 
 
 def handler(event, context):
-    feeds = json.loads((Path(__file__).parent / "feeds.json").read_text())
+    cities = json.loads((Path(__file__).parent / "cities.json").read_text())
+    feeds = [(city, feed) for city, config in cities.items() for feed in config["realtime_feeds"]]
     if not feeds:
-        raise ValueError("feeds.json lists no feeds")
+        raise ValueError("cities.json lists no feeds")
     problems = find_problems(boto3.client("s3"), os.environ["BUCKET"], feeds, datetime.now(timezone.utc))
     print(json.dumps({"checked": len(feeds), "problems": problems}))
     boto3.client("cloudwatch").put_metric_data(
