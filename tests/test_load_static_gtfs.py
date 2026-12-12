@@ -1,12 +1,14 @@
 """Tests for the static GTFS loader. Fake feeds are built in each test; no network."""
 
 import zipfile
+from datetime import date
+from pathlib import Path
 
 import duckdb
 import pytest
 
 from ingestion.config import load_enabled_cities
-from ingestion.load_static_gtfs import load_zip, resolve_ckan_zip_url
+from ingestion.load_static_gtfs import load_from_s3, load_zip, validity
 
 FEED = {
     # BOM at the start and a non-standard column (stop_extra) on purpose.
@@ -120,13 +122,60 @@ def test_incomplete_feed_is_rejected(con, tmp_path):
         load_zip(con, "city_a", make_zip(tmp_path / "a.zip", feed))
 
 
-def test_ckan_picks_newest_zip():
-    package = {"result": {"resources": [
-        {"format": "ZIP", "created": "2026-09-08T07:00:09", "url": "https://x/08.zip"},
-        {"format": "ZIP", "created": "2026-10-06T11:12:17", "url": "https://x/09.zip"},
-        {"format": "CSV", "created": "2026-10-30T00:00:00", "url": "https://x/notes.csv"},
-    ]}}
-    assert resolve_ckan_zip_url("https://ckan/api", "ds", get_json=lambda url: package) == "https://x/09.zip"
+def test_capture_is_valid_from_the_next_local_day_backfill_keeps_its_dates():
+    # 02:30 UTC on 9 Dec is still 8 Dec in Boston.
+    assert validity("capture", {"fetched-at": "2026-12-09T02:30:00+00:00"}, "America/New_York") == \
+        (date(2026, 12, 9), None)
+    assert validity("backfill", {"valid-from": "2026-10-27", "valid-to": "2026-11-01"}, "America/New_York") == \
+        (date(2026, 10, 27), date(2026, 11, 1))
+
+
+class FakeS3:
+    """Just enough of boto3's S3 client for load_from_s3."""
+
+    def __init__(self, objects):
+        self.objects = objects  # {key: (bytes, metadata)}
+        self.downloads = 0
+
+    def get_paginator(self, name):
+        objects = self.objects
+
+        class Paginator:
+            def paginate(self, Bucket, Prefix):
+                return [{"Contents": [{"Key": k} for k in sorted(objects) if k.startswith(Prefix)]}]
+        return Paginator()
+
+    def head_object(self, Bucket, Key):
+        return {"Metadata": self.objects[Key][1]}
+
+    def download_file(self, bucket, key, filename):
+        self.downloads += 1
+        Path(filename).write_bytes(self.objects[key][0])
+
+
+def test_load_from_s3_loads_each_version_once_and_records_validity(con, tmp_path):
+    v1 = make_zip(tmp_path / "v1.zip", FEED).read_bytes()
+    v2 = make_zip(tmp_path / "v2.zip", dict(FEED, **{"feed_info.txt": FEED["feed_info.txt"].replace(",v1", ",v2")}))
+    v2 = v2.read_bytes()
+    s3 = FakeS3({
+        "raw/city=a/feed=static_gtfs_backfill/20261027.zip": (v1, {"valid-from": "2026-10-27", "valid-to": "2026-11-01"}),
+        "raw/city=a/feed=static_gtfs/date=2026-12-08/20261208T183405Z.zip": (v2, {"fetched-at": "2026-12-08T18:34:05+00:00"}),
+        # Same version name again: validity recorded, tables not reloaded.
+        "raw/city=a/feed=static_gtfs/date=2026-12-10/20261210T223304Z.zip": (v2, {"fetched-at": "2026-12-10T22:33:04+00:00"}),
+    })
+
+    load_from_s3(con, s3, "bucket", "a", "America/New_York", static_dir=tmp_path / "cache")
+    load_from_s3(con, s3, "bucket", "a", "America/New_York", static_dir=tmp_path / "cache")
+
+    assert s3.downloads == 3  # cached after the first run
+    assert con.execute("SELECT feed_version, count(*) FROM gtfs_stop_times GROUP BY 1 ORDER BY 1").fetchall() == \
+        [("v1", 2), ("v2", 2)]
+    assert con.execute("SELECT feed_version, kind, valid_from, valid_to FROM gtfs_version_validity "
+                       "ORDER BY valid_from").fetchall() == [
+        ("v1", "backfill", date(2026, 10, 27), date(2026, 11, 1)),
+        ("v2", "capture", date(2026, 12, 9), None),
+        ("v2", "capture", date(2026, 12, 11), None),
+    ]
 
 
 def test_config_returns_only_enabled_cities(tmp_path):

@@ -13,6 +13,9 @@
 #                     source: url   -> download the zip from `url`
 #                     source: ckan  -> look up `dataset` on the CKAN API at
 #                                      `ckan_api` and download the GTFS zip
+#                     archive_list  -> optional: the agency's list of past
+#                                      timetables (archived_feeds.txt), used
+#                                      once to back-fill older versions
 
 cities:
   boston:
@@ -24,6 +27,7 @@ cities:
     static_gtfs:
       source: url
       url: https://cdn.mbta.com/MBTA_GTFS.zip
+      archive_list: https://cdn.mbta.com/archive/archived_feeds.txt
 
   riga:
     # Disabled until Rigas satiksme grants key-based access for our Elastic IP.

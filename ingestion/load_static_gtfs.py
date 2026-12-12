@@ -1,58 +1,41 @@
-"""Load each enabled city's static GTFS timetable into DuckDB.
+"""Load every timetable version saved in S3 into DuckDB (data/transit.duckdb).
 
-For every enabled city in config/cities.yaml:
-  1. download the GTFS zip and keep it unchanged under
-     data/static/city=<city>/<YYYYMMDDTHHMMSSZ>.zip (download time in UTC),
-  2. load the standard GTFS files into DuckDB (data/transit.duckdb):
-       gtfs_stops, gtfs_routes, gtfs_trips, gtfs_stop_times,
-       gtfs_calendar, gtfs_calendar_dates, gtfs_feed_info
-     and record the load in gtfs_feed_versions.
+Reads raw/city=<city>/feed=static_gtfs/ (hourly Lambda copies) and
+feed=static_gtfs_backfill/ (older agency archive copies), caches the zips under
+data/static/, and loads standard GTFS files into gtfs_* tables, each with city
+and feed_version. Versions sit side by side; gtfs_version_validity records which
+service dates each copy is meant for (see decisions.md, 2026-12-12).
 
-Every table has a city and a feed_version column. Timetable versions are kept
-side by side: a new version adds rows, loading the same version again replaces
-it, so there are never duplicates. feed_version comes from feed_info.txt; if a
-feed has none, it is "sha256-" + the start of the zip's SHA-256 hash, so the
-same file always gets the same version.
+arrival_seconds / departure_seconds = seconds since the service day start
+("25:13:00" -> 90780).
 
-Columns stay text, exactly as in the CSV files, except the few the pipeline
-needs typed:
-  stop_lat, stop_lon                    DOUBLE
-  stop_sequence                         INTEGER
-  calendar start_date / end_date, date  DATE
-  arrival_seconds, departure_seconds    INTEGER, added next to the original
-      arrival_time / departure_time text: seconds since the start of the
-      service day, e.g. "25:13:00" -> 90780 (GTFS times can pass 24:00).
-
-Only standard GTFS columns are loaded (design rule 4). Extra columns a city
-adds are ignored; optional standard columns a city leaves out become NULL.
-
-Usage (from the project root):
-    python -m ingestion.load_static_gtfs                        download and load every enabled city
-    python -m ingestion.load_static_gtfs --city X --zip FILE    load a zip already on disk
+Usage:
+    python -m ingestion.load_static_gtfs                        load all versions from S3
+    python -m ingestion.load_static_gtfs --city X --zip FILE    load one zip from disk
 """
 
 import argparse
 import csv
 import hashlib
-import json
 import sys
 import tempfile
-import urllib.request
 import zipfile
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
+import boto3
 import duckdb
 
 from ingestion.config import load_enabled_cities
+from ingestion.decode_archive import ARCHIVE_BUCKET
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = PROJECT_ROOT / "data" / "transit.duckdb"
 STATIC_DIR = PROJECT_ROOT / "data" / "static"
-DOWNLOAD_TIMEOUT_SECONDS = 300
-USER_AGENT = "transit-pipeline (University of Latvia student project)"
+S3_FEEDS = {"static_gtfs": "capture", "static_gtfs_backfill": "backfill"}
 
-# Standard GTFS columns per file (gtfs.org/schedule/reference), in table order.
+# Standard GTFS columns per file (gtfs.org/schedule/reference).
 GTFS_COLUMNS = {
     "stops": [
         "stop_id", "stop_code", "stop_name", "tts_stop_name", "stop_desc", "stop_lat",
@@ -78,22 +61,19 @@ GTFS_COLUMNS = {
         "saturday", "sunday", "start_date", "end_date",
     ],
     "calendar_dates": ["service_id", "date", "exception_type"],
-    # feed_version is left out: it is already the table's own feed_version column.
+    # feed_version is the table's own column.
     "feed_info": [
         "feed_publisher_name", "feed_publisher_url", "feed_lang", "default_lang",
         "feed_start_date", "feed_end_date", "feed_contact_email", "feed_contact_url",
     ],
 }
 
-# Files a GTFS feed must contain. (calendar and calendar_dates are each
-# optional as long as one exists; feed_info is optional.)
+# Plus calendar or calendar_dates.
 REQUIRED_FILES = ["stops", "routes", "trips", "stop_times"]
 
 GTFS_DATE = "CAST(strptime({col}, '%Y%m%d') AS DATE)"
 
-# Columns converted on load: {file: {column: (DuckDB type, SQL expression)}}.
-# {col} is replaced by the quoted CSV column. Casts are strict on purpose: a
-# malformed value stops the load with an error instead of silently becoming NULL.
+# {file: {column: (type, SQL)}}. Strict casts: a bad value stops the load.
 TYPED_COLUMNS = {
     "stops": {
         "stop_lat": ("DOUBLE", "CAST({col} AS DOUBLE)"),
@@ -107,14 +87,14 @@ TYPED_COLUMNS = {
     "calendar_dates": {"date": ("DATE", GTFS_DATE)},
 }
 
-# "HH:MM:SS" (hours may be 1 digit or above 23) -> seconds since service day start.
+# "H:MM:SS" (hours may exceed 23) -> seconds.
 GTFS_TIME_TO_SECONDS = (
     "CAST(split_part(trim({col}), ':', 1) AS INTEGER) * 3600"
     " + CAST(split_part(trim({col}), ':', 2) AS INTEGER) * 60"
     " + CAST(split_part(trim({col}), ':', 3) AS INTEGER)"
 )
 
-# Extra columns computed from another column: {file: [(new column, type, source column, expression)]}.
+# {file: [(new column, type, source column, SQL)]}.
 DERIVED_COLUMNS = {
     "stop_times": [
         ("arrival_seconds", "INTEGER", "arrival_time", GTFS_TIME_TO_SECONDS),
@@ -133,7 +113,6 @@ def column_type(gtfs_file, column):
 
 
 def create_tables(con):
-    """Create the timetable tables if they don't exist yet (fixed schema)."""
     for gtfs_file, columns in GTFS_COLUMNS.items():
         definitions = ["city VARCHAR NOT NULL", "feed_version VARCHAR NOT NULL"]
         definitions += [f"{quote(c)} {column_type(gtfs_file, c)}" for c in columns]
@@ -151,20 +130,28 @@ def create_tables(con):
         )
         """
     )
+    con.execute(
+        """
+        CREATE TABLE IF NOT EXISTS gtfs_version_validity (
+            city VARCHAR NOT NULL,
+            feed_version VARCHAR NOT NULL,
+            source_key VARCHAR NOT NULL,
+            kind VARCHAR NOT NULL,          -- capture or backfill
+            valid_from DATE NOT NULL,
+            valid_to DATE                   -- NULL = until a newer copy
+        )
+        """
+    )
 
 
 def read_header(csv_path):
-    """Return the column names of a GTFS CSV file.
-
-    GTFS files are UTF-8 and some start with a byte order mark (BOM);
-    utf-8-sig removes it so the first column name is clean.
-    """
+    """Column names of a CSV file; utf-8-sig drops a leading BOM."""
     with open(csv_path, encoding="utf-8-sig", newline="") as f:
         return [name.strip() for name in next(csv.reader(f))]
 
 
 def select_expressions(gtfs_file, header):
-    """Build the SELECT list mapping one CSV file onto its table's columns."""
+    """SELECT list mapping one CSV file onto its table."""
     expressions = []
     for column in GTFS_COLUMNS[gtfs_file]:
         sql_type, conversion = TYPED_COLUMNS.get(gtfs_file, {}).get(column, ("VARCHAR", None))
@@ -183,7 +170,7 @@ def select_expressions(gtfs_file, header):
 
 
 def read_feed_version(extracted_dir, zip_sha256):
-    """feed_version from feed_info.txt, or a hash-based version if missing."""
+    """feed_info.txt's feed_version, else "sha256-" + start of the zip hash."""
     feed_info = extracted_dir / "feed_info.txt"
     if feed_info.exists():
         with open(feed_info, encoding="utf-8-sig", newline="") as f:
@@ -195,6 +182,15 @@ def read_feed_version(extracted_dir, zip_sha256):
     return f"sha256-{zip_sha256[:12]}"
 
 
+def zip_feed_version(zip_path):
+    """The feed_version load_zip would give this zip, without loading it."""
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(zip_path) as archive:
+        for member in archive.namelist():
+            if Path(member).name == "feed_info.txt":
+                (Path(tmp) / "feed_info.txt").write_bytes(archive.read(member))
+        return read_feed_version(Path(tmp), sha256_of(zip_path))
+
+
 def sha256_of(path):
     digest = hashlib.sha256()
     with open(path, "rb") as f:
@@ -204,10 +200,7 @@ def sha256_of(path):
 
 
 def load_zip(con, city, zip_path, downloaded_at=None, source=None):
-    """Load one GTFS zip into the tables. Returns (feed_version, {table: rows}).
-
-    Runs in one transaction: either the whole version is loaded or nothing is.
-    """
+    """Load one zip in one transaction, replacing the same version. Returns (feed_version, {table: rows})."""
     zip_sha256 = sha256_of(zip_path)
     with tempfile.TemporaryDirectory() as tmp:
         extracted = Path(tmp)
@@ -237,11 +230,7 @@ def load_zip(con, city, zip_path, downloaded_at=None, source=None):
                     counts[table] = 0
                     continue
                 header = read_header(csv_path)
-                # GTFS is standard CSV (RFC 4180), so the format is set, not guessed:
-                # DuckDB's guess comes from a sample, and a file whose first rows
-                # have no quotes would otherwise be read as having no quoting at all.
-                # all_varchar keeps every value as the exact text from the file;
-                # names= replaces the header so a BOM can't end up in a column name.
+                # CSV format set, not guessed (decisions.md, 2026-11-02); text kept exact.
                 con.execute(
                     f"""
                     INSERT INTO {table}
@@ -267,66 +256,71 @@ def load_zip(con, city, zip_path, downloaded_at=None, source=None):
     return feed_version, counts
 
 
-def http_get(url):
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    return urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS)
+def validity(kind, metadata, city_timezone):
+    """(valid_from, valid_to) service dates of one S3 copy.
 
-
-def resolve_ckan_zip_url(ckan_api, dataset, get_json=None):
-    """Find the newest ZIP resource of a CKAN dataset and return its URL.
-
-    The dataset lists one zip per timetable period; the newest by creation time
-    is the current timetable.
+    backfill: the agency's own dates. capture: from the first local day after
+    it was fetched (the version live at that day's start) until a newer copy.
     """
-    if get_json is None:
-        def get_json(url):
-            with http_get(url) as response:
-                return json.load(response)
-
-    package = get_json(f"{ckan_api}?id={dataset}")
-    zips = [
-        r for r in package["result"]["resources"]
-        if (r.get("format") or "").upper() == "ZIP" or r.get("url", "").lower().endswith(".zip")
-    ]
-    if not zips:
-        raise ValueError(f"CKAN dataset {dataset} has no ZIP resources")
-    return max(zips, key=lambda r: r.get("created") or "")["url"]
+    if kind == "backfill":
+        return date.fromisoformat(metadata["valid-from"]), date.fromisoformat(metadata["valid-to"])
+    fetched = datetime.fromisoformat(metadata["fetched-at"])
+    return fetched.astimezone(ZoneInfo(city_timezone)).date() + timedelta(days=1), None
 
 
-def static_gtfs_url(city_config):
-    static = city_config["static_gtfs"]
-    if static["source"] == "url":
-        return static["url"]
-    if static["source"] == "ckan":
-        return resolve_ckan_zip_url(static["ckan_api"], static["dataset"])
-    raise ValueError(f"unknown static_gtfs source: {static['source']}")
+def s3_copies(s3, bucket, city):
+    """[(key, kind)] of every saved timetable zip of a city."""
+    copies = []
+    for feed, kind in S3_FEEDS.items():
+        pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=f"raw/city={city}/feed={feed}/")
+        copies += [(o["Key"], kind) for page in pages for o in page.get("Contents", []) if o["Key"].endswith(".zip")]
+    return sorted(copies)
 
 
-def download_zip(city, url, static_dir=STATIC_DIR):
-    """Download a GTFS zip into static_dir/city=<city>/. Returns (path, downloaded_at UTC)."""
-    downloaded_at = datetime.now(timezone.utc)
-    target_dir = Path(static_dir) / f"city={city}"
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target = target_dir / f"{downloaded_at:%Y%m%dT%H%M%SZ}.zip"
-    partial = target.with_suffix(".zip.part")
-    with http_get(url) as response, open(partial, "wb") as f:
-        while chunk := response.read(1024 * 1024):
-            f.write(chunk)
-    partial.rename(target)
-    return target, downloaded_at
+def cached_zip(s3, bucket, key, sha256, static_dir=STATIC_DIR):
+    """Local copy of an S3 zip, downloaded once and checked against its hash."""
+    path = Path(static_dir) / key.removeprefix("raw/")
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_suffix(".part")
+        s3.download_file(bucket, key, str(partial))
+        if sha256 and sha256_of(partial) != sha256:
+            partial.unlink()
+            raise ValueError(f"{key}: SHA-256 does not match its metadata")
+        partial.rename(path)
+    return path
 
 
-def print_summary(city, feed_version, counts):
-    print(f"{city}: feed_version {feed_version!r}")
-    for table, rows in counts.items():
-        print(f"  {table:<22} {rows:>10,} rows")
+def load_from_s3(con, s3, bucket, city, city_timezone, static_dir=STATIC_DIR):
+    """Load every S3 copy not loaded yet and record its validity. Returns log lines."""
+    create_tables(con)
+    lines = []
+    for key, kind in s3_copies(s3, bucket, city):
+        metadata = s3.head_object(Bucket=bucket, Key=key)["Metadata"]
+        path = cached_zip(s3, bucket, key, metadata.get("sha256"), static_dir)
+        feed_version = zip_feed_version(path)
+        loaded = con.execute("SELECT source FROM gtfs_feed_versions WHERE city = ? AND feed_version = ?",
+                             [city, feed_version]).fetchone()
+        if loaded:
+            # Same version name from two copies: keep the first one loaded.
+            lines.append(f"{key}: {feed_version} already loaded from {loaded[0]}")
+        else:
+            fetched_at = datetime.fromisoformat(metadata["fetched-at"]) if "fetched-at" in metadata else None
+            feed_version, counts = load_zip(con, city, path, fetched_at, source=key)
+            lines.append(f"{key}: loaded {feed_version}, {counts['gtfs_stop_times']:,} stop times")
+        valid_from, valid_to = validity(kind, metadata, city_timezone)
+        con.execute("DELETE FROM gtfs_version_validity WHERE city = ? AND source_key = ?", [city, key])
+        con.execute("INSERT INTO gtfs_version_validity VALUES (?, ?, ?, ?, ?, ?)",
+                    [city, feed_version, key, kind, valid_from, valid_to])
+    return lines
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db", default=DEFAULT_DB, help="DuckDB file (default data/transit.duckdb)")
     parser.add_argument("--city", help="only this city (required with --zip)")
-    parser.add_argument("--zip", help="load this zip instead of downloading")
+    parser.add_argument("--zip", help="load this zip instead of the S3 copies")
+    parser.add_argument("--bucket", default=ARCHIVE_BUCKET)
     args = parser.parse_args()
 
     if args.zip and not args.city:
@@ -337,7 +331,7 @@ def main():
 
     if args.zip:
         feed_version, counts = load_zip(con, args.city, Path(args.zip), source=str(args.zip))
-        print_summary(args.city, feed_version, counts)
+        print(f"{args.city}: {feed_version}, {counts['gtfs_stop_times']:,} stop times")
         return 0
 
     cities = load_enabled_cities()
@@ -347,15 +341,11 @@ def main():
         print("no enabled cities to load", file=sys.stderr)
         return 1
 
-    failed = 0
+    s3, failed = boto3.client("s3"), 0
     for city, city_config in cities.items():
         try:
-            url = static_gtfs_url(city_config)
-            print(f"{city}: downloading {url}")
-            zip_path, downloaded_at = download_zip(city, url)
-            print(f"{city}: saved {zip_path} ({zip_path.stat().st_size / 1e6:.1f} MB)")
-            feed_version, counts = load_zip(con, city, zip_path, downloaded_at, source=url)
-            print_summary(city, feed_version, counts)
+            for line in load_from_s3(con, s3, args.bucket, city, city_config["timezone"]):
+                print(f"{city}: {line}")
         except Exception as error:
             failed += 1
             print(f"{city}: FAILED: {type(error).__name__}: {error}", file=sys.stderr)

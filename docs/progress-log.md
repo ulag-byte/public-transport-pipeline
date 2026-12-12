@@ -143,3 +143,22 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - Checked against the real MBTA server without saving: the full download is 36.9 MB, and a repeated request returns 304 Not Modified.
 - Deployed: the first run saved "Winter 2027" (36.9 MB, 1.6 s, 149 MB memory; same SHA-256 as the laptop download), the second returned "not modified" and saved nothing. All four alarms OK; the monitoring check keeps working with the new package.
 - Next: Session 9 (delay calculation), starting with filling the timetable gap from MBTA's archive. Supervisor report overdue (was due by 6 Dec).
+
+## 2026-12-12 (Session 9): Delay calculation
+- Schedule: no sessions 9-11 Dec. Remaining: Sessions 10-18 in 13-19 Dec, two a day on 13 and 14 Dec, 20 Dec buffer and code freeze.
+- Timetables: ingestion/backfill_static_gtfs.py copied MBTA's 14 archived versions (26 Oct - now) to S3 unchanged (`feed=static_gtfs_backfill/`, run once by the student). ingestion/load_static_gtfs.py now loads every S3 copy (own hourly copies + back-fill) and records which service dates each copy is for (gtfs_version_validity); the old download code is gone. 15 distinct versions loaded. The hourly Lambda had already caught two new versions (10 and 11 Dec).
+- Built transform/stop_delays.sql + transform/compute_delays.py: last prediction per (trip, service date, stop) = actual arrival; scheduled time from "noon minus 12 h" local time; every row kept with a match_status (decisions.md).
+- Tests: 7 delay tests (last prediction, 25:10, fall-back and spring-forward days, stop left the feed early, unmatched rows, version choice and re-run) and 2 new loader tests. 58 laptop tests pass.
+- Results (input: batch-decoded Parquet of 1-3 Nov; 27 Oct from the Session 8 stream output):
+  - Timetable match: 0 trips missing on 27 Oct, 14 and 41 (0.01%) on 1 and 2 Nov.
+  - Observed arrivals: 94.4% of stop rows on Mon 2 Nov, 90.6% on Sun 1 Nov; "no observed arrival" ~1% on complete days (6.3% on 27 Oct, whose data ends at 20:00 local).
+  - Median delay: +146 s (27 Oct), +119 s (1 Nov), +110 s (2 Nov). On 27 Oct by mode: bus +159 s, subway +120 s, rail +83 s, light rail +12 s.
+  - Validation: the last prediction is within 60 s of the vehicle's first STOPPED_AT report in 94.8% (27 Oct, 243,394 stops) and 94.2% (1 Nov) of cases, median difference -8 s.
+  - DST (1 Nov): no jump in the median delay at 06:00 UTC; 10 stops 55-65 min off (16 on the normal Monday).
+  - Hand check: 5 random stops read straight from stop_times.txt in the zip, all scheduled times exact.
+  - Outliers (the Session 3 question): 70 stops over 1 h on 27 Oct, each consistent along a whole trip (e.g. a Green-E trip ~2 h late at all 9 stops): real disruptions, not wrong matches (those would be exactly 1 h or 24 h off).
+  - Done-when, 10 most delayed routes on Mon 2 Nov (mean delay, at least 200 observed stops; 180 routes in total): all buses. 451 (+15.7 min), 37 (+9.1), 36 (+7.7), 76 (+7.3), 436 (+7.0), 17 (+7.0), 435 (+6.6), 114 (+6.6), 31 (+6.0), 428 (+5.9).
+- Problems:
+  - Docker Desktop did not start after the laptop was shut down: a leftover `.stale` socket file from 17 Nov blocked a rename in `%LOCALAPPDATA%\Docker\run`. Fixed by deleting the `.stale` files (not "Reset to factory defaults", which deletes all volumes).
+  - Spark, 3-day replay (1-3 Nov): the resume after a shutdown worked (batch 0 kept, batches 1-10 processed, 0 duplicates, 0 too late), but batch 11 failed with Java OutOfMemoryError at 2.4 million remembered keys. Cause: vehicle positions are read about 2.5 times faster in event time than trip updates, and with the min watermark policy their keys are kept until trip updates catch up. Over one day this peaked at 1.5 million keys; over three days it does not fit in 3 GB. Fix to be decided (Session 10).
+- Next: fix the Spark memory problem and redo the multi-day restart test (Session 10). Supervisor report.
