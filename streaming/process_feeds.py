@@ -1,47 +1,15 @@
 """Spark Structured Streaming job: Kafka messages -> clean Parquet tables.
 
-Reads the vehicle_positions and trip_updates topics (filled by
-ingestion/replay_producer.py), first removes duplicate and too-late messages
-(see "Duplicates and late data" below), and for every micro-batch:
-  1. parses the JSON with an explicit schema (every field read as text first),
-  2. converts the fields to their types with try_cast (Spark 4's ANSI mode
-     would stop the whole job on one bad value with a plain cast); Unix seconds
-     become UTC timestamps,
-  3. splits each trip update's stop list into one row per stop (a trip with no
-     stops, e.g. a cancelled one, keeps one row with empty stop columns),
-  4. checks every row. Rows that pass go to
-       data/stream/vehicle_positions/city=<city>/date=<UTC date>/batch=<id>/
-       data/stream/trip_update_stop_times/city=<city>/date=<UTC date>/batch=<id>/
-     rows that fail go to data/stream/rejected/ with the reason.
+1. Drop duplicates (same topic, city, entity_id, feed_timestamp) and messages
+   later than the watermark (event time = fetched_at, default 10 minutes, one
+   watermark per topic, the lowest counts). Keys are kept in RocksDB.
+2. Per micro-batch: parse JSON (all text), try_cast to types, one row per stop,
+   check every row. Valid rows go to <output>/<table>/city=/date=/batch=<id>/,
+   failed ones to <output>/rejected/ with the reason.
 
-The tables have the same columns as decode_archive.py's, plus kafka_timestamp
-(when the message was sent to Kafka) and processed_at (when this job wrote it),
-for measuring latency later.
-
-Restart without losing or duplicating data:
-  - The checkpoint (checkpoints/process_feeds/) records, before each batch,
-    which Kafka offsets it covers, and after it, that it was written. After a
-    stop or crash the job continues from the last finished batch.
-  - A batch that was interrupted is run again with the same offsets and the
-    same batch id. Each batch writes to its own batch=<id> folders and replaces
-    them (dynamic partition overwrite), so a re-run replaces a half-written
-    batch instead of adding to it.
-
-Duplicates and late data:
-  - A duplicate is a message with the same topic, city, entity_id and
-    feed_timestamp as one already seen: the same feed content fetched twice
-    (the feed was not updated between two fetches) or sent twice.
-  - Event time is fetched_at (when our collector downloaded the feed). Spark
-    remembers the keys it has seen (state, stored in the checkpoint) and
-    forgets a key once the watermark has passed it. Each topic's watermark is
-    its newest fetched_at minus --watermark (default 10 minutes); the job uses
-    the lowest of the two.
-  - A message whose fetched_at is older than the watermark arrives too late:
-    Spark drops it. The number dropped is printed after every batch.
-  - Messages that cannot be placed in event time (not JSON, no city, entity_id
-    or fetched_at, or fetched_at later than the Kafka send time) skip this step,
-    so they can neither move the watermark nor be lost; the checks below then
-    send them to the rejected table.
+Restart: the checkpoint records each batch's Kafka offsets; an interrupted
+batch is re-run with the same id and replaces its own batch=<id> folders.
+Details and trade-offs: decisions.md (2026-11-17, 2026-11-18, 2026-12-14).
 
 Usage (inside the Spark container, see infra/docker-compose.yml):
     python3 -m streaming.process_feeds                  run until stopped
@@ -205,34 +173,36 @@ def deduplicated(topic_streams, delay=WATERMARK_DELAY):
 def deduplicated_topic(kafka_df, delay):
     """One topic's stream -> the same rows without duplicates and too-late messages.
 
-    Only the key fields are read from the JSON here; the full parsing and
-    checks happen per micro-batch in split_batch()."""
+    Only the key fields are read from the JSON here; parsing and checks happen
+    per micro-batch in split_batch(). Unplaceable messages get a NULL event
+    time (Spark neither uses it for the watermark nor drops it as late) and a
+    key of their own Kafka position, so they pass through once."""
     value = F.col("value").cast("string")
 
     def field(name):
         return F.get_json_object(value, f"$.{name}")
 
     fetched_at = F.timestamp_seconds(field("fetched_at").try_cast("bigint"))
-    keys = kafka_df.select(
-        *KAFKA_SCHEMA.names,
-        field("city").alias("key_city"),
-        field("entity_id").alias("key_entity_id"),
-        # Without a feed timestamp only identical fetches count as duplicates.
-        F.coalesce(field("feed_timestamp"), F.concat(F.lit("fetched "), field("fetched_at"))).alias("key_feed_time"),
-        fetched_at.alias("event_time"),
-    )
-    placeable = (
-        F.col("key_city").isNotNull() & F.col("key_entity_id").isNotNull() & F.col("event_time").isNotNull()
-        & ~fetched_after_sending(F.col("event_time"), F.col("timestamp"))
-    )
-    unique = (
-        keys.filter(placeable)
+    city, entity_id = field("city"), field("entity_id")
+    # coalesce(..., False): no JSON at all gives NULL, i.e. not placeable.
+    placeable = F.coalesce(
+        city.isNotNull() & entity_id.isNotNull() & fetched_at.isNotNull()
+        & ~fetched_after_sending(fetched_at, F.col("timestamp")), F.lit(False))
+    kafka_position = F.concat_ws("/", F.col("partition").cast("string"), F.col("offset").cast("string"))
+    return (
+        kafka_df.select(
+            *KAFKA_SCHEMA.names,
+            F.when(placeable, city).otherwise(F.lit("unplaceable")).alias("key_city"),
+            F.when(placeable, entity_id).otherwise(kafka_position).alias("key_entity_id"),
+            # Without a feed timestamp only identical fetches count as duplicates.
+            F.when(placeable, F.coalesce(field("feed_timestamp"), F.concat(F.lit("fetched "), field("fetched_at"))))
+            .alias("key_feed_time"),
+            F.when(placeable, fetched_at).alias("event_time"),
+        )
         .withWatermark("event_time", delay)
         .dropDuplicatesWithinWatermark(["topic", "key_city", "key_entity_id", "key_feed_time"])
+        .select(*KAFKA_SCHEMA.names)
     )
-    # coalesce(..., False): a NULL condition (e.g. no JSON at all) counts as not placeable.
-    unplaceable = keys.filter(~F.coalesce(placeable, F.lit(False)))
-    return unique.select(*KAFKA_SCHEMA.names).unionByName(unplaceable.select(*KAFKA_SCHEMA.names))
 
 
 def progress_summary(progress):
@@ -241,9 +211,7 @@ def progress_summary(progress):
     duplicates = sum(op.get("customMetrics", {}).get("numDroppedDuplicateRows", 0) for op in ops)
     late = sum(op.get("numRowsDroppedByWatermark", 0) for op in ops)
     keys = sum(op.get("numRowsTotal", 0) for op in ops)
-    # Each source row is counted once per branch that reads it (deduplicated and
-    # unplaceable), so numInputRows is twice the number of Kafka messages.
-    messages = progress["numInputRows"] // 2
+    messages = progress["numInputRows"]
     return (
         f"batch {progress['batchId']}: {messages:,} messages in, {duplicates:,} duplicates dropped, "
         f"{late:,} too late dropped, {keys:,} keys remembered, "
@@ -379,6 +347,14 @@ def spark_session(app_name="process_feeds"):
         .config("spark.sql.shuffle.partitions", "8")
         # Several watermarks (one per topic): use the lowest (Spark's default, set to be explicit).
         .config("spark.sql.streaming.multipleWatermarkPolicy", "min")
+        # Deduplication keys in RocksDB (local disk + bounded native memory), not
+        # the Java heap: a multi-day catch-up ran out of heap (decisions.md, 2026-12-14).
+        .config("spark.sql.streaming.stateStore.providerClass",
+                "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider")
+        .config("spark.sql.streaming.stateStore.rocksdb.boundedMemoryUsage", "true")
+        .config("spark.sql.streaming.stateStore.rocksdb.maxMemoryUsageMB", "512")
+        # Checkpoint only the changes per batch, not the whole state each time.
+        .config("spark.sql.streaming.stateStore.rocksdb.changelogCheckpointing.enabled", "true")
         # No _SUCCESS marker files in the output folders.
         .config("spark.hadoop.mapreduce.fileoutputcommitter.marksuccessfuljobs", "false")
         .getOrCreate()

@@ -10,39 +10,115 @@ The system collects real-time public transport data (GTFS-Realtime) 24/7 on an A
 
 ```
 Transit feeds -> collector on EC2 (every 30 s) -> S3 raw archive
-S3 archive -> replay producer -> Kafka -> Spark Structured Streaming -> Parquet + DuckDB
-DuckDB -> dbt models (staging, intermediate, marts) -> Streamlit dashboard
-Dagster orchestrates batch steps; data quality checks at every stage
+Static timetable -> hourly Lambda -> S3 archive
+S3 archive -> replay producer -> Kafka -> Spark Structured Streaming -> Parquet
+Parquet + timetables (DuckDB) -> delay calculation -> dbt models -> Streamlit dashboard
+Lambda + CloudWatch alarms watch the collector; Dagster orchestrates batch steps
 ```
 
-Cities are configured in [config/cities.yaml](config/cities.yaml). The code contains no city names.
+Cities are configured in [config/cities.yaml](config/cities.yaml). The code contains no city names. All times are stored in UTC.
 
 ## Repository layout
 
 | Folder | Contents |
 | --- | --- |
-| `config/` | city feed URLs and timezones |
-| `collector/` | collector service for EC2 |
-| `ingestion/` | static GTFS loader, archive decoder, replay producer |
-| `streaming/` | Spark jobs |
-| `dbt/` | dbt project (dbt-duckdb) |
-| `quality/` | data quality checks |
-| `orchestration/` | Dagster definitions |
-| `dashboard/` | Streamlit app |
-| `infra/` | docker-compose.yml |
+| `config/` | city feed URLs, timezones, timetable source |
+| `collector/` | collector service for EC2; hourly timetable archive Lambda |
+| `monitoring/` | collector health check Lambda |
+| `ingestion/` | archive decoder, replay producer, timetable back-fill and loader |
+| `streaming/` | Spark streaming job |
+| `transform/` | delay calculation (SQL on DuckDB) |
+| `infra/` | docker-compose (Kafka, Spark), CloudFormation, Lambda packaging, Kafka topics |
 | `tests/` | pytest tests |
-| `docs/` | progress log and design decisions |
+| `docs/` | plan, progress log, design decisions, AWS setup |
+
+Planned: `dbt/`, `quality/`, `orchestration/`, `dashboard/`.
 
 ## Setup (Windows, Python 3.12)
 
-```
+```powershell
 py -3.12 -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-pip check
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m pip check
 ```
 
-Later stages also need Java 17 or 21 (Spark) and Docker (Kafka, Dagster).
+Also needed: Docker Desktop (Kafka and Spark run in containers, Java is inside the Spark image) and the AWS CLI with a profile that can read the S3 archive. No credentials are stored in this repository.
+
+Run all commands below from the project root. Data goes to `data/` and checkpoints to `checkpoints/` (both ignored by git).
+
+## Running each part
+
+### 1. Collector (EC2, runs 24/7)
+
+Install and update steps: [docs/aws-setup.md](docs/aws-setup.md). It saves every feed every 30 s to
+`s3://transit-pipeline-raw-161464500203/raw/city=<city>/feed=<feed>/date=<UTC date>/<UTC time>.pb.gz`.
+
+### 2. Monitoring and timetable archive (AWS Lambda, CloudFormation)
+
+```powershell
+.venv\Scripts\python -m infra.build_lambda
+aws cloudformation package --region eu-central-1 --template-file infra/monitoring.yaml --s3-bucket transit-pipeline-deploy-161464500203 --output-template-file build/monitoring-packaged.yaml
+aws cloudformation deploy --region eu-central-1 --stack-name transit-monitoring --template-file build/monitoring-packaged.yaml --capabilities CAPABILITY_IAM --parameter-overrides AlertEmail=YOUR_EMAIL
+```
+
+Rebuild and redeploy after changing `config/cities.yaml`. The alert email is only given at deploy time, never committed.
+
+### 3. Timetables into DuckDB
+
+```powershell
+.venv\Scripts\python -m ingestion.backfill_static_gtfs --since 2026-10-26   # one-off: older versions from the agency's archive
+.venv\Scripts\python -m ingestion.load_static_gtfs                          # load every version from S3 into data/transit.duckdb
+```
+
+### 4. Kafka
+
+```powershell
+docker compose -f infra/docker-compose.yml up -d --wait
+.venv\Scripts\python -m infra.create_topics
+```
+
+Stop with `docker compose -f infra/docker-compose.yml down`. Adding `-v` also deletes Kafka's messages. Messages are kept for 24 hours.
+
+### 5. Replay the archive into Kafka
+
+```powershell
+.venv\Scripts\python -m ingestion.replay_producer --start 2026-11-01 --end 2026-11-03 --speed 0
+```
+
+`--speed 1` replays in real time, `60` sixty times faster, `0` as fast as possible. `--live` streams the live feeds instead.
+
+### 6. Spark streaming job
+
+```powershell
+docker compose -f infra/docker-compose.yml run --rm spark python3 -m streaming.process_feeds --available-now
+```
+
+Without `--available-now` it keeps running and processes new messages every 30 s. Output: `data/stream/`, checkpoint: `checkpoints/process_feeds/`. Other folders can be set with `-e STREAM_OUTPUT_DIR=... -e STREAM_CHECKPOINT_DIR=...`. After a stop or crash, the same command continues where it stopped.
+
+### 7. Delays
+
+```powershell
+.venv\Scripts\python -m transform.compute_delays --start 2026-11-01 --end 2026-11-02 --input data/stream
+```
+
+Writes the `stop_delays` table in `data/transit.duckdb` and prints a summary. A service date needs the input of that UTC date and the next one.
+
+### Batch alternative to steps 4-6
+
+```powershell
+.venv\Scripts\python -m ingestion.decode_archive --start 2026-11-01 --end 2026-11-03
+```
+
+Decodes the archive straight into `data/parquet/` (same columns). Used as the reference for checking the streaming path.
+
+## Tests
+
+```powershell
+.venv\Scripts\python -m pytest -q
+docker compose -f infra/docker-compose.yml run --rm spark python3 -m pytest tests/test_process_feeds.py -q
+```
+
+The first runs the laptop tests (Kafka tests need Kafka running). Spark tests run in the container.
 
 ## Data sources and licences
 

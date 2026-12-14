@@ -162,3 +162,13 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
   - Docker Desktop did not start after the laptop was shut down: a leftover `.stale` socket file from 17 Nov blocked a rename in `%LOCALAPPDATA%\Docker\run`. Fixed by deleting the `.stale` files (not "Reset to factory defaults", which deletes all volumes).
   - Spark, 3-day replay (1-3 Nov): the resume after a shutdown worked (batch 0 kept, batches 1-10 processed, 0 duplicates, 0 too late), but batch 11 failed with Java OutOfMemoryError at 2.4 million remembered keys. Cause: vehicle positions are read about 2.5 times faster in event time than trip updates, and with the min watermark policy their keys are kept until trip updates catch up. Over one day this peaked at 1.5 million keys; over three days it does not fit in 3 GB. Fix to be decided (Session 10).
 - Next: fix the Spark memory problem and redo the multi-day restart test (Session 10). Supervisor report.
+
+## 2026-12-14 (Session 10): Spark memory fix, restart test, README
+- Spark keeps its deduplication keys in RocksDB (on disk, native memory capped at 512 MB) instead of the Java heap. Each Kafka message is now read once: messages that can't be placed in time pass through deduplication with no event time and a key of their own Kafka position (decisions.md).
+- Restart test, 1-3 Nov (13.2 million messages): replay 18 min; Spark killed on purpose during batch 6 and resumed from the checkpoint (33 batches, about 1.5 h in total). 0 duplicates, 0 too late, 0 rejected. Peak 2.69 million keys (the old version ran out of memory at 2.4 million).
+- Output identical to the batch decoder: 3,707,324 vehicle rows and 172,713,921 stop rows, same checksum over all shared columns of every row.
+- Found by the full test run: creating a topic and using it straight away could fail (the broker serves a new topic a moment after Kafka confirms it; seconds when the laptop is busy). infra/create_topics.py now waits until the topic is served. Kafka tests passed 20 times in a row under load.
+- Tests: 3 new back-fill script tests; Spark test checks each message is read once. 61 laptop tests pass (9 Spark tests skipped there, all 9 pass in the container).
+- README rewritten with the commands for every part. Shorter comments in the Spark job.
+- Problem: Docker Desktop crashed at start again (leftover `.stale` socket file) and recovered by restarting itself.
+- Next: Session 11, dbt models and punctuality metrics (on-time window configurable, default 1 min early to 5 min late).

@@ -183,7 +183,7 @@ def test_progress_summary():
              "numRowsDroppedByWatermark": 0, "customMetrics": {"numDroppedDuplicateRows": 1}},
         ],
     })
-    assert line == ("batch 4: 300,000 messages in, 8 duplicates dropped, 2 too late dropped, "
+    assert line == ("batch 4: 600,000 messages in, 8 duplicates dropped, 2 too late dropped, "
                     "41,000 keys remembered, watermark 2026-10-27T11:50:23.000Z")
 
 
@@ -274,16 +274,21 @@ def test_duplicates_and_late_messages_are_dropped(spark, tmp_path):
     stream.run()
     # Watermark now: 20 - 10 = 10 min (not 2030 minus 10 minutes).
 
-    # Batch 3: v5 is 5 minutes behind the newest message: still accepted.
-    stream.add([("vehicle_positions", vehicle(entity_id="v5", fetched_at=minutes(15), feed_timestamp=minutes(15) - 3))])
+    # Batch 3: v5 is 5 minutes behind the newest message: still accepted. Broken
+    # JSON after the watermark has moved on is still rejected, not dropped as late.
+    stream.add([("vehicle_positions", vehicle(entity_id="v5", fetched_at=minutes(15), feed_timestamp=minutes(15) - 3)),
+                ("vehicle_positions", "{not json either")])
     stream.run()
 
     kept = sorted((r.entity_id, int(r.fetched_at.timestamp() - T0) // 60) for r in stream.rows("vehicle_positions"))
     assert kept == [("v1", 0), ("v1", 20), ("v2", 0), ("v3", -5), ("v5", 15)]
     assert [r.entity_id for r in stream.rows("trip_update_stop_times")] == ["v1"]
-    assert sorted(r.reason for r in stream.rows("rejected")) == ["fetched_at after kafka_timestamp", "invalid JSON"]
+    assert sorted(r.reason for r in stream.rows("rejected")) == \
+        ["fetched_at after kafka_timestamp", "invalid JSON", "invalid JSON"]
     assert stream.total("duplicates") == 2
     assert stream.total("late") == 1
+    # Each message is read once (the earlier two-branch version read it twice).
+    assert sum(p.numInputRows for p in stream.progress) == 12
 
 
 def test_a_topic_read_ahead_does_not_make_the_other_late(spark, tmp_path):

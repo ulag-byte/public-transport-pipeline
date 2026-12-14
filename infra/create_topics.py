@@ -26,7 +26,9 @@ Usage (from the project root, with Kafka running):
 
 import os
 import sys
+import time
 
+from confluent_kafka import KafkaError, KafkaException
 from confluent_kafka.admin import (
     AdminClient,
     AlterConfigOpType,
@@ -57,18 +59,26 @@ def ensure_topics(admin, topics=TOPICS, partitions=PARTITIONS, config=TOPIC_CONF
     existing = admin.list_topics(timeout=timeout).topics
 
     missing = [t for t in topics if t not in existing]
+    created = []
     if missing:
         futures = admin.create_topics(
             [NewTopic(t, num_partitions=partitions, replication_factor=REPLICATION_FACTOR, config=config)
              for t in missing],
             operation_timeout=timeout,
         )
-        for future in futures.values():
-            future.result()  # raises if creation failed
+        for topic, future in futures.items():
+            try:
+                future.result()  # raises if creation failed
+                created.append(topic)
+            except KafkaException as error:
+                # The broker's topic list can lag a moment behind a fresh create.
+                if error.args[0].code() != KafkaError.TOPIC_ALREADY_EXISTS:
+                    raise
+        wait_until_served(admin, created, timeout)
 
-    updated = [t for t in topics if t in existing]
+    updated = [t for t in topics if t not in created]
     for topic in updated:
-        if len(existing[topic].partitions) != partitions:
+        if topic in existing and len(existing[topic].partitions) != partitions:
             # Kafka can add partitions but never remove them, and adding them
             # changes which partition a key goes to, so this is left to a person.
             print(f"warning: {topic} has {len(existing[topic].partitions)} partitions, expected {partitions}",
@@ -84,7 +94,19 @@ def ensure_topics(admin, topics=TOPICS, partitions=PARTITIONS, config=TOPIC_CONF
         for future in admin.incremental_alter_configs([resource]).values():
             future.result()
 
-    return missing, updated
+    return created, updated
+
+
+def wait_until_served(admin, topics, timeout):
+    """Wait until the broker serves `topics`: a create is confirmed slightly before that."""
+    deadline = time.monotonic() + timeout
+    while True:
+        listed = admin.list_topics(timeout=timeout).topics
+        if all(t in listed and listed[t].error is None and listed[t].partitions for t in topics):
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"topics not served after {timeout} s: {topics}")
+        time.sleep(0.2)
 
 
 def main():
