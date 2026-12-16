@@ -2,10 +2,67 @@ version: 2
 
 sources:
   - name: transit
-    description: Tables written by ingestion/load_static_gtfs.py and transform/compute_delays.py.
+    description: Tables written by ingestion/load_static_gtfs.py and transform/compute_delays.py in data/transit.duckdb.
     schema: main
     tables:
       - name: stop_delays
+        description: >
+          One row per trip, service date and stop seen in the trip updates: the last prediction
+          (taken as the actual time), the scheduled time from the timetable valid that day, and a
+          match status. Written by transform/compute_delays.py (decisions.md, 2026-12-12).
+        data_tests:
+          - unique_combination:
+              arguments:
+                columns: [city, service_date, trip_id, start_time, stop_sequence]
+        columns:
+          - name: city
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('transit', 'cities')
+                    field: city
+          - name: service_date
+            data_tests: [not_null]
+          - name: trip_id
+            data_tests: [not_null]
+          - name: stop_sequence
+            description: Empty only for a trip cancelled as a whole (GTFS-Realtime lists no stops then).
+            data_tests:
+              - not_null:
+                  config:
+                    where: "match_status <> 'cancelled'"
+          - name: match_status
+            data_tests:
+              - not_null
+              - accepted_values:
+                  arguments:
+                    values: &match_statuses
+                      - observed
+                      - no observed arrival
+                      - added trip
+                      - cancelled
+                      - skipped
+                      - stop not in timetable
+                      - trip not in timetable
+                      - no timetable for date
+                      - no predicted time
       - name: gtfs_routes
+        description: Routes of every loaded timetable version (GTFS routes.txt).
+        data_tests:
+          - unique_combination:
+              arguments:
+                columns: [city, feed_version, route_id]
       - name: gtfs_stops
+        description: Stops of every loaded timetable version (GTFS stops.txt).
+        data_tests:
+          - unique_combination:
+              arguments:
+                columns: [city, feed_version, stop_id]
       - name: cities
+        description: Enabled cities and their IANA timezone, copied from config/cities.yaml by compute_delays.py.
+        columns:
+          - name: city
+            data_tests: [not_null, unique]
+          - name: timezone
+            data_tests: [not_null]

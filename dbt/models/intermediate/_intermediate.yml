@@ -1,0 +1,201 @@
+version: 2
+
+models:
+  - name: int_scheduled_stops
+    description: >
+      Every scheduled stop of the trips in the feed (observed, unobserved, cancelled or skipped;
+      not added trips), with its local period and the planned gap to the previous and next trip
+      of the same route and direction at the same stop.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city, service_date, trip_id, start_time, stop_sequence]
+    columns:
+      - name: city
+        description: City key.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_cities')
+                field: city
+      - name: service_date
+        description: GTFS service date.
+        data_tests: [not_null]
+      - name: trip_id
+        description: GTFS trip_id.
+      - name: start_time
+        description: GTFS-Realtime start_time (usually empty).
+      - name: route_id
+        description: GTFS route_id.
+      - name: direction_id
+        description: GTFS direction_id.
+      - name: stop_sequence
+        description: Order of the stop within the trip.
+      - name: stop_key
+        description: Scheduled stop_id (reported stop_id if none); gaps between trips are measured per stop_key.
+      - name: scheduled_time
+        description: Scheduled arrival, UTC.
+        data_tests: [not_null]
+      - name: match_status
+        description: As in stg_stop_delays.
+      - name: service_weekday
+        description: ISO weekday of the service date, 1 = Monday ... 7 = Sunday.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7]
+      - name: scheduled_local_hour
+        description: Hour (0-23) of the scheduled time in the city's local time.
+      - name: period
+        description: weekday AM peak, weekday PM peak, weekday off-peak or weekend (hours are vars).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: &periods [weekday AM peak, weekday PM peak, weekday off-peak, weekend]
+      - name: prev_scheduled_headway_seconds
+        description: Planned gap to the previous trip at this stop, seconds (empty for the day's first trip).
+      - name: next_scheduled_headway_seconds
+        description: Planned gap to the next trip at this stop, seconds (empty for the day's last trip).
+
+  - name: int_stop_events
+    description: >
+      Observed stop arrivals with route, mode, stop name, period, punctuality, severity and the
+      minutes a passenger loses. Times stay UTC; local hour, weekday and period are only for grouping.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city, service_date, trip_id, start_time, stop_sequence]
+      # Every observed arrival has its scheduled stop, and its route is in that day's timetable.
+      - matches_row_in:
+          arguments:
+            to: ref('int_scheduled_stops')
+            columns: [city, service_date, trip_id, start_time, stop_sequence]
+      - matches_row_in:
+          arguments:
+            to: ref('stg_routes')
+            columns: [city, feed_version, route_id]
+    columns:
+      - name: city
+        description: City key.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_cities')
+                field: city
+      - name: service_date
+        description: GTFS service date.
+        data_tests: [not_null]
+      - name: service_weekday
+        description: ISO weekday of the service date, 1 = Monday.
+      - name: period
+        description: Time period of the scheduled arrival.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: *periods
+      - name: trip_id
+        description: GTFS trip_id.
+        data_tests: [not_null]
+      - name: start_time
+        description: GTFS-Realtime start_time (usually empty).
+      - name: route_id
+        description: GTFS route_id.
+        data_tests: [not_null]
+      - name: route_name
+        description: Readable route name.
+      - name: mode
+        description: Mode from GTFS route_type.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [light rail, subway, rail, bus, ferry, other]
+      - name: direction_id
+        description: GTFS direction_id.
+      - name: stop_sequence
+        description: Order of the stop within the trip.
+        data_tests: [not_null]
+      - name: stop_id
+        description: Stop reported in the trip update.
+      - name: stop_key
+        description: Scheduled stop_id, else the reported one.
+      - name: stop_name
+        description: GTFS stop_name of stop_id.
+      - name: feed_version
+        description: Timetable version used for this service date.
+      - name: scheduled_time
+        description: Scheduled arrival, UTC.
+        data_tests: [not_null]
+      - name: actual_time
+        description: Last predicted arrival, UTC.
+        data_tests: [not_null]
+      - name: scheduled_local_hour
+        description: Hour (0-23) of the scheduled time in local time.
+      - name: delay_seconds
+        description: Arrival delay in seconds, positive = late.
+        data_tests: [not_null]
+      - name: departure_delay_seconds
+        description: Departure delay in seconds (empty if no predicted departure).
+      - name: pickup_type
+        description: GTFS pickup_type; '1' = no boarding.
+      - name: missed
+        description: Left more than on_time_early_seconds early (departure, else arrival) where boarding is allowed.
+        data_tests: [not_null]
+      - name: punctuality
+        description: early / on time / late by the arrival delay (on time = 1 min early to 5 min late, vars).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [early, on time, late]
+      - name: severity
+        description: How a passenger feels it - early (missed), not noticed (up to 1 min late), noticed (1-5 min), disruptive (5-10 min), severe (over 10 min).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [early (missed), not noticed, noticed, disruptive, severe]
+      - name: next_scheduled_headway_seconds
+        description: Planned gap to the next trip at this stop, seconds.
+      - name: lost_minutes
+        description: Minutes lost by a passenger who came for the scheduled time - the delay if late, the planned gap to the next trip if missed, else 0 (empty if missed the day's last trip).
+
+  - name: int_wait_windows
+    description: >
+      Average passenger wait per route, direction, stop, service date and local hour, with the
+      planned and with the real gaps between trips: sum(gap^2) / (2 * sum(gap)) for passengers
+      arriving at random. A gap belongs to the hour of the trip that ends it.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city, service_date, route_id, direction_id, stop_key, scheduled_local_hour]
+    columns:
+      - name: city
+        description: City key.
+      - name: service_date
+        description: GTFS service date.
+      - name: route_id
+        description: GTFS route_id.
+      - name: direction_id
+        description: GTFS direction_id.
+      - name: stop_key
+        description: Scheduled stop_id.
+      - name: period
+        description: Time period of the hour.
+      - name: scheduled_local_hour
+        description: Local hour of the window.
+      - name: scheduled_trips
+        description: Scheduled trips ending a gap in this window (any status).
+      - name: scheduled_wait_seconds
+        description: Average wait with the planned gaps, seconds.
+      - name: has_unobserved
+        description: True if a trip in the window was never observed; such windows get no excess wait.
+      - name: observed_trips
+        description: Observed trips in the window.
+      - name: actual_wait_seconds
+        description: Average wait with the real gaps, seconds.
+      - name: excess_wait_seconds
+        description: actual_wait_seconds minus scheduled_wait_seconds; empty if has_unobserved.

@@ -1,0 +1,111 @@
+version: 2
+
+# Measures shared by the punctuality marts (macro punctuality_measures).
+x-measures:
+  - &stop_events {name: stop_events, description: Number of observed stop arrivals., data_tests: [not_null]}
+  - &on_time_share {name: on_time_share, description: Share of arrivals from 1 min early to 5 min late (vars).}
+  - &early_share {name: early_share, description: Share more than 1 min early.}
+  - &late_share {name: late_share, description: Share more than 5 min late.}
+  - &mean_delay {name: mean_delay_seconds, description: Mean arrival delay in seconds, positive = late.}
+  - &median_delay {name: median_delay_seconds, description: Median arrival delay in seconds.}
+  - &city {name: city, description: City key., data_tests: [not_null]}
+  - &route_id {name: route_id, description: GTFS route_id., data_tests: [not_null]}
+  - &route_name {name: route_name, description: Readable route name (latest seen).}
+  - &mode {name: mode, description: Mode from GTFS route_type.}
+
+models:
+  - name: mart_route_punctuality_daily
+    description: Punctuality per route and service date (operator's view).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city, service_date, route_id]
+    columns:
+      - *city
+      - {name: service_date, description: GTFS service date.}
+      - *route_id
+      - *route_name
+      - *mode
+      - *stop_events
+      - *on_time_share
+      - *early_share
+      - *late_share
+      - *mean_delay
+      - *median_delay
+
+  - name: mart_stop_delays
+    description: Punctuality per stop over all service dates.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city, stop_id]
+    columns:
+      - *city
+      - {name: stop_id, description: GTFS stop_id., data_tests: [not_null]}
+      - {name: stop_name, description: GTFS stop_name (latest seen).}
+      - {name: first_service_date, description: First service date with an arrival at this stop.}
+      - {name: last_service_date, description: Last service date with an arrival at this stop.}
+      - *stop_events
+      - *on_time_share
+      - *early_share
+      - *late_share
+      - *mean_delay
+      - *median_delay
+
+  - name: mart_delay_by_hour
+    description: Punctuality per route, weekday and local scheduled hour, over all service dates.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city, route_id, service_weekday, scheduled_local_hour]
+    columns:
+      - *city
+      - *route_id
+      - *route_name
+      - *mode
+      - {name: service_weekday, description: ISO weekday of the service date, 1 = Monday.}
+      - {name: scheduled_local_hour, description: Local hour (0-23) of the scheduled arrival.}
+      - {name: service_dates, description: Number of service dates in the group.}
+      - *stop_events
+      - *on_time_share
+      - *early_share
+      - *late_share
+      - *mean_delay
+      - *median_delay
+
+  - name: mart_route_passenger_impact
+    description: >
+      What delays cost passengers, per route and period (decisions.md, 2026-12-16). Frequent
+      routes: excess wait at the stop. Infrequent routes: lost minutes per arrival.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city, route_id, period]
+    columns:
+      - *city
+      - *route_id
+      - *route_name
+      - *mode
+      - name: period
+        description: weekday AM peak, weekday PM peak, weekday off-peak or weekend.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [weekday AM peak, weekday PM peak, weekday off-peak, weekend]
+      - {name: service_dates, description: Number of service dates with arrivals in this period.}
+      - *stop_events
+      - {name: median_scheduled_headway_minutes, description: Median planned gap between trips at a stop, minutes.}
+      - {name: is_frequent, description: "True if median_scheduled_headway_minutes is at most frequent_headway_minutes (12, i.e. 5+ per hour); empty if the route has no gaps."}
+      - *on_time_share
+      - {name: excess_wait_minutes, description: Mean excess wait of the hourly windows (weighted by scheduled trips), minutes.}
+      - {name: wait_windows, description: Hourly windows with an excess wait.}
+      - {name: wait_windows_excluded, description: Hourly windows left out because a trip was never observed.}
+      - {name: mean_lost_minutes, description: Mean minutes lost per arrival (delay if late, planned gap if missed).}
+      - {name: lost_minutes_per_day, description: Lost minutes summed over all arrivals per service day; the impact score.}
+      - {name: buffer_minutes, description: 95th percentile minus median delay, minutes - extra time to allow to be on time 19 times out of 20.}
+      - {name: early_missed_share, description: Share of arrivals missed (left more than 1 min early where boarding is allowed).}
+      - {name: not_noticed_share, description: Share up to 1 min late (or early but not missed).}
+      - {name: noticed_share, description: Share 1-5 min late.}
+      - {name: disruptive_share, description: Share 5-10 min late.}
+      - {name: severe_share, description: Share over 10 min late.}

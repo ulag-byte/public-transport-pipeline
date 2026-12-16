@@ -5,6 +5,7 @@ so 12:00 UTC = 07:00 local (AM peak).
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -78,13 +79,18 @@ def make_db(path):
     con.close()
 
 
-def build(db, tmp_path, *extra):
+def dbt(db, tmp_path, command, *extra):
     # A separate process: dbt-duckdb keeps the file open until its process ends.
-    dbt = shutil.which("dbt", path=str(Path(sys.executable).parent))
-    result = subprocess.run([dbt, "build", "--project-dir", str(DBT_DIR), "--profiles-dir", str(DBT_DIR),
-                             "--target-path", str(tmp_path / "target"), "--log-path", str(tmp_path / "logs"),
-                             *extra], capture_output=True, text=True,
-                            env={**os.environ, "TRANSIT_DUCKDB_PATH": str(db)})
+    executable = shutil.which("dbt", path=str(Path(sys.executable).parent))
+    return subprocess.run([executable, command, "--project-dir", str(DBT_DIR), "--profiles-dir", str(DBT_DIR),
+                           "--target-path", str(tmp_path / "target"), "--log-path", str(tmp_path / "logs"),
+                           *extra], capture_output=True, text=True,
+                          env={**os.environ, "TRANSIT_DUCKDB_PATH": str(db)})
+
+
+def build(db, tmp_path, *extra):
+    """dbt build = models and every data test; must pass on the clean data."""
+    result = dbt(db, tmp_path, "build", *extra)
     assert result.returncode == 0, result.stdout
 
 
@@ -166,3 +172,25 @@ def test_on_time_window_is_configurable(tmp_path):
     build(path, tmp_path, "--vars", "{on_time_late_seconds: 301}")
     assert query(path, "SELECT on_time_share, late_share FROM mart_route_punctuality_daily "
                        "WHERE route_id = 'R1'") == [(0.8, 0.0)]
+
+
+def test_data_tests_catch_planted_faults(tmp_path):
+    path = tmp_path / "bad.duckdb"
+    make_db(path)
+    con = duckdb.connect(str(path))
+    stop(con, "R2", "T0", "2026-11-02 12:00", 0)  # duplicate key
+    stop(con, "R2", "T8", "2026-11-02 13:00", 0, status="teleported")  # unknown status
+    stop(con, "R2", "T9", "2026-11-02 14:00", 25 * 3600)  # 25 h late: wrong service date
+    con.execute("UPDATE stop_delays SET city = 'b' WHERE trip_id = 'R3T0'")  # city not in cities
+    con.close()
+
+    # Build the models first, so every test runs (dbt build would skip what follows a failed test).
+    assert dbt(path, tmp_path, "run").returncode == 0
+    result = dbt(path, tmp_path, "test")
+    failed = set(re.findall(r"\bFAIL \d+ (\S+)", result.stdout))
+    assert result.returncode != 0
+    for name in ["source_unique_combination_transit_stop_delays_",
+                 "source_accepted_values_transit_stop_delays_match_status__",
+                 "assert_delays_under_12_hours",
+                 "source_relationships_transit_stop_delays_city__"]:
+        assert any(f.startswith(name) for f in failed), (name, sorted(failed))

@@ -111,10 +111,14 @@ cd dbt
 ..\.venv\Scripts\dbt build
 ..\.venv\Scripts\dbt show -s least_punctual_morning_rush --limit 10
 ..\.venv\Scripts\dbt show -s highest_passenger_impact_peak --limit 10
+..\.venv\Scripts\dbt docs generate
+..\.venv\Scripts\dbt docs serve --port 8080
 cd ..
 ```
 
 Builds the staging views, the intermediate tables and the marts in `data/transit.duckdb`, from `stop_delays`: punctuality per route and day, per stop and per route/weekday/hour (`mart_route_punctuality_daily`, `mart_stop_delays`, `mart_delay_by_hour`), and what delays cost passengers per route and period (`mart_route_passenger_impact`: excess wait, lost minutes, buffer time, severity bands). The on-time window, peak hours, severity bands and the frequent-service limit are vars in `dbt/dbt_project.yml`; override one run with e.g. `--vars "{on_time_late_seconds: 360}"`.
+
+`dbt build` also runs the data tests (keys, accepted values, links to the timetable, sane delay ranges); a failed test stops the models after it. Every model and column is described in the YAML files next to the models; `dbt docs serve` shows these descriptions and the lineage graph at http://localhost:8080.
 
 ### Batch alternative to steps 4-6
 

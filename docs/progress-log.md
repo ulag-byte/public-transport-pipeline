@@ -189,3 +189,11 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - Results (3 days): lost minutes per arrival in the weekday peaks: bus 6.7-7.8, light rail 4.1-4.6, rail 3.6-4.6, subway 2.9-3.4, ferry 1.1-1.4. Most costly routes for commuters: 70, 34E, 240, 28, 66 (not the least punctual ones). Blue Line disruption on 2 Nov (26 cancelled trips) shows in excess wait.
 - Tests: 6 new dbt scenarios checked by hand (bunching: excess wait exactly 50 s; missed trip = 30 min; early arrival that departs on time is not missed; periods in local time; unobserved hour excluded; buffer time) and 1 new delay test (departure kept apart from arrival). 66 laptop tests pass (Kafka tests skipped, Docker off).
 - Next: Session 12, dbt tests and docs (include a uniqueness test on the stop_delays key).
+
+## 2026-12-16 (Session 12): dbt tests and documentation
+- 69 data tests run with every `dbt build`: unique keys, not-empty keys, accepted values, city in `cities`, arrivals linked to their scheduled stop and the day's timetable, delays only for observed rows, row counts kept, shares in 0-1 adding up to 1, no negative minutes, delays over 12 h fail, over 2 h warn. Two small own generic tests instead of the dbt_utils package.
+- On the real data: all pass; the warning reports 32 arrivals over 2 h late (real disruptions).
+- Found: 13 trips cancelled as a whole have no stop (valid GTFS-Realtime); the test now allows that, and the missing planned gaps are noted for Session 11b.
+- New pytest plants four faults (duplicate key, unknown status, 25 h delay, unknown city); each is caught by the matching test. 67 laptop tests pass (Kafka tests skipped, Docker off).
+- Every model and column described; checked by script against the real columns. Docs site with lineage graph: `dbt docs serve` (screenshot for the write-up: student).
+- Next: Session 13, data quality layer (Great Expectations).

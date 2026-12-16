@@ -1,0 +1,103 @@
+version: 2
+
+models:
+  - name: stg_stop_delays
+    description: Clean copy of stop_delays. Times are UTC; delays in seconds, positive = late.
+    columns:
+      - name: city
+        description: City key from config/cities.yaml.
+      - name: service_date
+        description: GTFS service date (the operating day the trip belongs to; a stop after midnight keeps the previous date).
+      - name: trip_id
+        description: GTFS trip_id.
+      - name: start_time
+        description: GTFS-Realtime start_time; tells apart runs of one frequency-based trip (usually empty).
+      - name: route_id
+        description: GTFS route_id as reported in the trip update.
+      - name: direction_id
+        description: GTFS direction_id (0 or 1).
+      - name: stop_sequence
+        description: Order of the stop within the trip.
+      - name: stop_id
+        description: Stop reported in the trip update (may differ from the timetable, e.g. a platform change).
+      - name: scheduled_stop_id
+        description: Stop in the timetable at this stop_sequence.
+      - name: feed_version
+        description: Timetable version used for this service date.
+      - name: scheduled_time
+        description: Scheduled arrival (departure if no arrival), UTC.
+      - name: actual_time
+        description: Last predicted arrival (departure if none), UTC; taken as the actual time.
+      - name: scheduled_departure_time
+        description: Scheduled departure, UTC.
+      - name: actual_departure_time
+        description: Departure in the last prediction, UTC; empty if the last prediction had none.
+      - name: delay_seconds
+        description: actual_time minus scheduled_time in seconds, positive = late. Only for observed rows.
+      - name: departure_delay_seconds
+        description: Departure delay in seconds. Only for observed rows with a predicted departure.
+      - name: pickup_type
+        description: GTFS pickup_type of the scheduled stop; '1' = no boarding (e.g. a trip's last stop).
+      - name: match_status
+        description: observed, or why the row has no delay (cancelled, skipped, added trip, no observed arrival, not in timetable, ...).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: &match_statuses
+                  - observed
+                  - no observed arrival
+                  - added trip
+                  - cancelled
+                  - skipped
+                  - stop not in timetable
+                  - trip not in timetable
+                  - no timetable for date
+                  - no predicted time
+
+  - name: stg_routes
+    description: Routes of every timetable version with a readable name and mode.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city, feed_version, route_id]
+    columns:
+      - name: city
+        description: City key.
+      - name: feed_version
+        description: Timetable version.
+      - name: route_id
+        description: GTFS route_id.
+      - name: route_name
+        description: route_short_name, else route_long_name, else route_id.
+      - name: route_long_name
+        description: GTFS route_long_name.
+      - name: mode
+        description: From GTFS route_type (0 light rail, 1 subway, 2 rail, 3 bus, 4 ferry, else other).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: &modes [light rail, subway, rail, bus, ferry, other]
+
+  - name: stg_stops
+    description: Stops of every timetable version.
+    columns:
+      - name: city
+        description: City key.
+      - name: feed_version
+        description: Timetable version.
+      - name: stop_id
+        description: GTFS stop_id.
+      - name: stop_name
+        description: GTFS stop_name.
+      - name: stop_lat
+        description: Latitude (WGS 84).
+      - name: stop_lon
+        description: Longitude (WGS 84).
+
+  - name: stg_cities
+    description: City timezones, used to turn UTC into local hours for grouping.
+    columns:
+      - name: city
+        description: City key.
+      - name: timezone
+        description: IANA timezone name, e.g. America/New_York.
