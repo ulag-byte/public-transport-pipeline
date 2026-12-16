@@ -80,9 +80,9 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 
 ## 2026-11-09 Boston as the only data source; Riga as an adaptation case
 - **Decision:** Boston (MBTA) is the only realtime data source. Riga realtime access is most likely not coming (decision date 2026-11-08 passed without access).
-- **Supervisor's recommendation (call on 2026-11-03):** even without Riga realtime data, the thesis can explain how the system would be adapted to work with Riga's data, using whatever Riga files are available (e.g. the open static GTFS on data.gov.lv and the format of their realtime feeds).
+- **Supervisor's recommendation (call on 2026-11-03):** even without Riga realtime data, the qualification work can explain how the system would be adapted to work with Riga's data, using whatever Riga files are available (e.g. the open static GTFS on data.gov.lv and the format of their realtime feeds).
 - **Why this is fine:** the code is already city-agnostic (no city names in code, everything in `config/cities.yaml`, a `city` column in every table), and the static GTFS loader already supports Riga's CKAN source. Riga stays in the config as `enabled: false`; if access arrives later, it can still be switched on.
-- **Consequence:** the thesis compares the two cities' data (formats, fields, what would need to change) instead of comparing their punctuality.
+- **Consequence:** the qualification work compares the two cities' data (formats, fields, what would need to change) instead of comparing their punctuality.
 
 ## 2026-11-09 Kafka: one broker in Docker, two topics
 - **Decision:** one Kafka broker (official `apache/kafka:4.3.2` image) in KRaft mode, defined in `infra/docker-compose.yml`. Two topics, `vehicle_positions` and `trip_updates`, created by `infra/create_topics.py` with 3 partitions, replication factor 1, 24 h retention, a size cap of about 5 GB per topic, and 1 h / 256 MB segments. Topic auto-creation is off.
@@ -175,6 +175,16 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 - **Problem:** in KRaft mode Kafka confirms a new topic when the controller has recorded it; the broker starts serving it slightly later (several seconds when the laptop is busy). A second `create_topics` run in that gap failed with "already exists", and a producer started at once could not find the topic.
 - **Decision:** `ensure_topics` waits (up to its timeout) until the broker lists the new topics with their partitions, and treats "already exists" as an existing topic whose settings are applied.
 - **Trade-off:** creating topics takes a fraction of a second longer; in return, a script can use a topic straight after creating it.
+
+## 2026-12-16 dbt models and punctuality (Session 11)
+- **Where dbt starts:** at the `stop_delays` table, not the raw Parquet. The delay calculation stays in `transform/` (Python + one SQL query) because it needs run parameters (date range, input folders, the 120 s limit) and already has tested handling of past-midnight trips, DST days and timetable versions. Trade-off: the dbt lineage graph starts at `stop_delays`; the pipeline has two layers, calculation (transform/) and modelling (dbt). Rejected: rewriting the calculation in dbt (about 2 h, and every check of Session 9 would have to be repeated).
+- **Layers:** staging views (one per source table: `stg_stop_delays`, `stg_routes`, `stg_stops`, `stg_cities`), one intermediate table (`int_stop_events`: observed arrivals with route, mode, stop name, local hour, punctuality class) and three mart tables (per route and day, per stop, per route/weekday/hour). Intermediate and marts are tables so the dashboard reads them quickly; staging stays views (no copies).
+- **On time:** from 1 min early to 5 min late, inclusive (`-60 <= delay <= 300` s); early and late outside it. Configurable as dbt vars. Early counts as not on time because a bus leaving early is missed by passengers who arrive on time. Sources to check and cite for this window (not yet verified): the Transit Capacity and Quality of Service Manual (TCRP Report 165) and MBTA's own Service Delivery Policy, which uses its own windows per mode.
+- **Local time without city names:** `transform/compute_delays.py` writes a `cities(city, timezone)` table from config/cities.yaml; dbt converts the UTC scheduled time to a local hour only for grouping. The weekday comes from the service date (a 00:30 trip of Friday's service counts as Friday). Stored times stay UTC.
+- **Mode** from the standard GTFS `route_type` (0 light rail, 1 subway, 2 rail, 3 bus, 4 ferry; anything else "other").
+- **Morning rush:** weekdays, scheduled local time 07:00-09:59 (vars); routes with fewer than 200 observed stop events are left out of rankings.
+- **Testing:** pytest runs `dbt build` as a separate process on a tiny database (dbt-duckdb keeps the file open until its process ends, so an in-process run blocks the test from reading the result).
+- **Privacy:** dbt's anonymous usage statistics are switched off in `dbt_project.yml`.
 
 ## Early October 2026: Verified library versions
 - **Decision:** pin the versions in CLAUDE.md (tested together on Python 3.12).

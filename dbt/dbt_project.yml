@@ -1,0 +1,30 @@
+# dbt project: turns the stop_delays table into punctuality marts (decisions.md, 2026-12-16).
+name: transit
+version: "1.0.0"
+profile: transit
+
+flags:
+  send_anonymous_usage_stats: false
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+macro-paths: ["macros"]
+
+models:
+  transit:
+    staging:
+      +materialized: view
+    intermediate:
+      +materialized: table
+    marts:
+      +materialized: table
+
+vars:
+  # On time = from 1 min early to 5 min late (delay in seconds; positive = late).
+  on_time_early_seconds: 60
+  on_time_late_seconds: 300
+  # Morning rush: weekdays, scheduled local time from 07:00 to before 10:00.
+  rush_start_hour: 7
+  rush_end_hour: 10
+  # Routes with fewer stop events are left out of rankings.
+  min_stop_events: 200

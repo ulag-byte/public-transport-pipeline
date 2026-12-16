@@ -1,6 +1,6 @@
 # Transit Pipeline
 
-Qualification project (Computer Science bachelor's programme, University of Latvia) by Kyryl Halchevskyi.
+Qualification work (University of Latvia) by Kyryl Halchevskyi.
 
 **Design and Implementation of a Data Pipeline for Public Transport Punctuality Analysis**
 
@@ -28,11 +28,12 @@ Cities are configured in [config/cities.yaml](config/cities.yaml). The code cont
 | `ingestion/` | archive decoder, replay producer, timetable back-fill and loader |
 | `streaming/` | Spark streaming job |
 | `transform/` | delay calculation (SQL on DuckDB) |
+| `dbt/` | dbt models: stop events and punctuality marts |
 | `infra/` | docker-compose (Kafka, Spark), CloudFormation, Lambda packaging, Kafka topics |
 | `tests/` | pytest tests |
 | `docs/` | plan, progress log, design decisions, AWS setup |
 
-Planned: `dbt/`, `quality/`, `orchestration/`, `dashboard/`.
+Planned: `quality/`, `orchestration/`, `dashboard/`.
 
 ## Setup (Windows, Python 3.12)
 
@@ -102,6 +103,17 @@ Without `--available-now` it keeps running and processes new messages every 30 s
 ```
 
 Writes the `stop_delays` table in `data/transit.duckdb` and prints a summary. A service date needs the input of that UTC date and the next one.
+
+### 8. Punctuality models (dbt)
+
+```powershell
+cd dbt
+..\.venv\Scripts\dbt build
+..\.venv\Scripts\dbt show -s least_punctual_morning_rush --limit 10
+cd ..
+```
+
+Builds the staging views, `int_stop_events` and the marts (`mart_route_punctuality_daily`, `mart_stop_delays`, `mart_delay_by_hour`) in `data/transit.duckdb`, from `stop_delays`. The on-time window and the morning rush hours are vars in `dbt/dbt_project.yml`; override one run with e.g. `--vars "{on_time_late_seconds: 360}"`.
 
 ### Batch alternative to steps 4-6
 

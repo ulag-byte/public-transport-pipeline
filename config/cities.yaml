@@ -5,8 +5,8 @@
 #
 # Fields per city:
 #   enabled         true = collect and process this city, false = skip it
-#   timezone        IANA timezone name; data is stored in UTC and converted
-#                   to this zone only in the dashboard
+#   timezone        IANA timezone name; data is stored in UTC; local time is
+#                   used only for grouping (dbt) and display (dashboard)
 #   realtime_feeds  GTFS-Realtime feeds; the key (vehicle_positions,
 #                   trip_updates) becomes feed=<key> in the S3 path
 #   static_gtfs     where the static timetable comes from:

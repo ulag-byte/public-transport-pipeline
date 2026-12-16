@@ -42,6 +42,12 @@ def register_input(con, input_dirs, city, start, end):
     return files
 
 
+def record_city(con, city, timezone):
+    """Keep the city's timezone in DuckDB, so dbt can find local times without city names."""
+    con.execute("CREATE TABLE IF NOT EXISTS cities (city VARCHAR PRIMARY KEY, timezone VARCHAR NOT NULL)")
+    con.execute("INSERT OR REPLACE INTO cities VALUES (?, ?)", [city, timezone])
+
+
 def compute(con, city, timezone, start, end, max_lead_seconds=MAX_LEAD_SECONDS):
     """Replace stop_delays rows of [start, end] for one city."""
     params = {"city": city, "timezone": timezone, "start": start, "end": end,
@@ -90,6 +96,7 @@ def main():
         files = register_input(con, args.input, city, args.start, end)
         first, last = con.execute("SELECT min(fetched_at), max(fetched_at) FROM trip_update_stop_times").fetchone()
         print(f"{city}: {len(files)} Parquet files, fetched {first} to {last} UTC")
+        record_city(con, city, config["timezone"])
         compute(con, city, config["timezone"], args.start, end, args.max_lead_seconds)
         summary(con, city, args.start, end)
     return 0

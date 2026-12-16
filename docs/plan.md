@@ -117,7 +117,7 @@ First, a health check: files per day, file sizes, estimated S3 cost per month.
 
 > Add dbt tests: not_null and unique keys, accepted values for city, relationships between stop events and the schedule, and a custom test that delays are in a sane range. Describe every model and column and generate the dbt docs site.
 
-*Done when:* all tests pass; screenshot the lineage graph for the thesis.
+*Done when:* all tests pass; screenshot the lineage graph for the qualification work.
 
 ### Week 7 (Nov 30 - Dec 6)
 

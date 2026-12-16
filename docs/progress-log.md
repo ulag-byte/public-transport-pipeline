@@ -83,7 +83,7 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 ## 2026-11-03: Supervisor call
 - Presented the project, progress (Sessions 1-4), the AWS setup and the data checks.
 - Recommendations: choose analysis methods and metrics carefully, and consider defining own metrics to evaluate both how well the system works and how punctual public transport is.
-- Riga: realtime access probably won't happen. Boston alone is fine; the thesis can explain how the system would be adapted for Riga's data (see decisions.md, 2026-11-09).
+- Riga: realtime access probably won't happen. Boston alone is fine; the qualification work can explain how the system would be adapted for Riga's data (see decisions.md, 2026-11-09).
 - From now on: a short written progress report to the supervisor every 2 weeks. Next one: 16-22 November.
 - Session 5 (planned for 4-5 Nov) was postponed; Sessions 5 and 6 moved to 2026-11-09.
 
@@ -172,3 +172,12 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - README rewritten with the commands for every part. Shorter comments in the Spark job.
 - Problem: Docker Desktop crashed at start again (leftover `.stale` socket file) and recovered by restarting itself.
 - Next: Session 11, dbt models and punctuality metrics (on-time window configurable, default 1 min early to 5 min late).
+
+## 2026-12-16 (Session 11): dbt models and punctuality
+- Schedule: Sessions 11-13 today (14 if time allows), 14-16 Thu, 17-18 Fri, Sat buffer, Sun 20 Dec code freeze.
+- dbt project in dbt/ (dbt-duckdb, reads stop_delays in data/transit.duckdb): 4 staging views, int_stop_events, marts per route and day, per stop, per route/weekday/local hour; analysis least_punctual_morning_rush. `dbt build` takes about 10 s for 3 days.
+- On time = 1 min early to 5 min late (dbt vars). City timezones come from a new `cities` table written by compute_delays.py.
+- Checks: all 1,021,858 observed rows carried through, each with route and stop name; medians per day identical to Session 9 (+146, +119, +110 s); the same top-10 routes by mean delay on 2 Nov; local hour checked by hand (EDT and EST days); window edges -61/-60/300/301 s classified correctly.
+- First results (27 Oct, 1-2 Nov): on time about 56-61% for buses, 68-77% subway, 71-76% rail, 48-54% light rail (35-45% of light rail stops early). Least punctual in the weekday morning rush (2 weekdays only): buses 451, 52, 38, 36, 435, 31, then Green Line E (mostly early).
+- Tests: 2 dbt tests (window edges, local hour, configurable window). 59 laptop tests pass (Kafka not running, so its 4 tests were skipped).
+- Next: Session 12, dbt tests and docs.

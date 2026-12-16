@@ -1,0 +1,11 @@
+version: 2
+
+sources:
+  - name: transit
+    description: Tables written by ingestion/load_static_gtfs.py and transform/compute_delays.py.
+    schema: main
+    tables:
+      - name: stop_delays
+      - name: gtfs_routes
+      - name: gtfs_stops
+      - name: cities

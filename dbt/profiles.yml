@@ -1,0 +1,10 @@
+# Where dbt writes: the project's DuckDB file (no secrets). Run dbt from this folder.
+transit:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('TRANSIT_DUCKDB_PATH', '../data/transit.duckdb') }}"
+      threads: 4
+      settings:
+        TimeZone: UTC

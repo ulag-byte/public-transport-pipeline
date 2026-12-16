@@ -2,7 +2,7 @@
 
 ## What this project is
 
-A qualification project (Computer Science bachelor's programme, University of Latvia) by Kyryl Halchevskyi.
+A qualification work (University of Latvia) by Kyryl Halchevskyi.
 
 **Working title:** Design and Implementation of a Data Pipeline for Public Transport Punctuality Analysis
 
@@ -18,7 +18,7 @@ The system collects real-time public transport data (GTFS-Realtime) 24/7 on an A
 - Plan first for anything bigger than a small change, and wait for my approval.
 - One goal per session. Small, finished, tested steps.
 - When I ask "why", give the trade-offs, not just the answer. I put these in docs/decisions.md.
-- Don't write my thesis text for me. Outlines, fact-checks and reviews are fine.
+- Don't write my qualification work text for me. Outlines, fact-checks and reviews are fine.
 - At the end of a session, remind me to commit, push, and update docs/progress-log.md.
 
 ## Design rules (always follow)
@@ -120,4 +120,4 @@ Kafka: official `apache/kafka` Docker image, 4.x, single broker.
 ## Definitions
 
 - **Delay:** actual or predicted arrival time minus scheduled arrival time, in seconds. Positive = late.
-- **On time:** between 1 minute early and 5 minutes late (to be justified in the thesis; keep it configurable).
+- **On time:** between 1 minute early and 5 minutes late (to be justified in the qualification work; keep it configurable).

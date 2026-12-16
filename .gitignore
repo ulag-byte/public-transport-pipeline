@@ -24,13 +24,14 @@ build/
 dbt/target/
 dbt/logs/
 dbt/dbt_packages/
+dbt/.user.yml
 checkpoints/
 spark-warehouse/
 metastore_db/
 .dagster/
 logs/
 
-# --- Thesis drafts (local only) ---
+# --- Qualification work drafts (local only) ---
 docs/srs-draft.docx
 ~$*.docx
 
