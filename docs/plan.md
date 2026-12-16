@@ -113,6 +113,12 @@ First, a health check: files per day, file sizes, estimated S3 cost per month.
 
 *Done when:* `dbt build` runs and answers "which routes are least punctual in the morning rush?"
 
+**Session 11b (added 2026-12-16): Passenger impact metrics**
+
+> Own metric system on top of the on-time share: periods (weekday peaks, off-peak, weekend), excess waiting time for frequent routes, lost minutes per arrival for infrequent ones, buffer time, severity bands and an impact score per route.
+
+*Done when:* `dbt build` ranks routes by what their delays cost commuters, with every metric checked by hand in a test.
+
 **Session 12: dbt tests and docs**
 
 > Add dbt tests: not_null and unique keys, accepted values for city, relationships between stop events and the schedule, and a custom test that delays are in a sane range. Describe every model and column and generate the dbt docs site.

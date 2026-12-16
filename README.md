@@ -102,7 +102,7 @@ Without `--available-now` it keeps running and processes new messages every 30 s
 .venv\Scripts\python -m transform.compute_delays --start 2026-11-01 --end 2026-11-02 --input data/stream
 ```
 
-Writes the `stop_delays` table in `data/transit.duckdb` and prints a summary. A service date needs the input of that UTC date and the next one.
+Writes the `stop_delays` table in `data/transit.duckdb` and prints a summary. A service date needs the input of that UTC date and the next one. If it stops with "older layout", the table's columns changed: drop `stop_delays` and recompute every date.
 
 ### 8. Punctuality models (dbt)
 
@@ -110,10 +110,11 @@ Writes the `stop_delays` table in `data/transit.duckdb` and prints a summary. A 
 cd dbt
 ..\.venv\Scripts\dbt build
 ..\.venv\Scripts\dbt show -s least_punctual_morning_rush --limit 10
+..\.venv\Scripts\dbt show -s highest_passenger_impact_peak --limit 10
 cd ..
 ```
 
-Builds the staging views, `int_stop_events` and the marts (`mart_route_punctuality_daily`, `mart_stop_delays`, `mart_delay_by_hour`) in `data/transit.duckdb`, from `stop_delays`. The on-time window and the morning rush hours are vars in `dbt/dbt_project.yml`; override one run with e.g. `--vars "{on_time_late_seconds: 360}"`.
+Builds the staging views, the intermediate tables and the marts in `data/transit.duckdb`, from `stop_delays`: punctuality per route and day, per stop and per route/weekday/hour (`mart_route_punctuality_daily`, `mart_stop_delays`, `mart_delay_by_hour`), and what delays cost passengers per route and period (`mart_route_passenger_impact`: excess wait, lost minutes, buffer time, severity bands). The on-time window, peak hours, severity bands and the frequent-service limit are vars in `dbt/dbt_project.yml`; override one run with e.g. `--vars "{on_time_late_seconds: 360}"`.
 
 ### Batch alternative to steps 4-6
 

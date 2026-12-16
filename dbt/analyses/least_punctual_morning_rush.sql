@@ -8,8 +8,8 @@ select
     {{ punctuality_measures() }}
 from {{ ref('int_stop_events') }}
 where service_weekday between 1 and 5
-  and scheduled_local_hour >= {{ var('rush_start_hour') }}
-  and scheduled_local_hour < {{ var('rush_end_hour') }}
+  and scheduled_local_hour >= {{ var('am_peak_start_hour') }}
+  and scheduled_local_hour < {{ var('am_peak_end_hour') }}
 group by city, route_id
 having count(*) >= {{ var('min_stop_events') }}
 order by on_time_share, mean_delay_seconds desc

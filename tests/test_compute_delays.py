@@ -46,11 +46,13 @@ def con(tmp_path):
     connection.close()
 
 
-def predict(con, service_date, stop_sequence, predicted, fetched, trip="T1", trip_status=None, stop_status=None):
+def predict(con, service_date, stop_sequence, predicted, fetched, trip="T1", trip_status=None, stop_status=None,
+            departure=None):
     con.execute(f"INSERT INTO trip_update_stop_times ({', '.join(COLUMNS)}) VALUES "
-                "('a', ?, 'R1', 0, NULL, ?, ?, ?, ?, ?, ?, NULL, ?)",
+                "('a', ?, 'R1', 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [trip, service_date.replace("-", ""), trip_status, stop_sequence, f"S{stop_sequence}",
-                 stop_status, utc(predicted) if predicted else None, utc(fetched)])
+                 stop_status, utc(predicted) if predicted else None,
+                 utc(departure) if departure else None, utc(fetched)])
 
 
 def results(con, service_date, max_lead_seconds=120):
@@ -66,6 +68,19 @@ def test_last_prediction_is_the_arrival(con):
     predict(con, "2026-10-27", 1, "2026-10-27 12:02:00", "2026-10-27 12:01:30")
     assert results(con, "2026-10-27") == [
         ("T1", 1, utc("2026-10-27 12:00:00"), utc("2026-10-27 12:02:00"), 120, "observed")]
+
+
+def test_departure_is_kept_apart_from_the_arrival(con):
+    # Arrives 3 min early but waits and departs on time (08:00 EDT = 12:00 UTC).
+    predict(con, "2026-10-27", 1, "2026-10-27 11:57:00", "2026-10-27 11:56:30", departure="2026-10-27 12:00:00")
+    # Stop 2 (25:10 = 05:10 UTC next day): an earlier prediction had a departure,
+    # the last one has none, so the departure stays unknown.
+    predict(con, "2026-10-27", 2, "2026-10-28 05:10:00", "2026-10-28 04:50:00", departure="2026-10-28 05:11:00")
+    predict(con, "2026-10-27", 2, "2026-10-28 05:10:00", "2026-10-28 05:09:30")
+    results(con, "2026-10-27")
+    assert con.execute("SELECT stop_sequence, delay_seconds, scheduled_departure_time, departure_delay_seconds "
+                       "FROM stop_delays ORDER BY stop_sequence").fetchall() == [
+        (1, -180, utc("2026-10-27 12:00:00"), 0), (2, 0, utc("2026-10-28 05:10:00"), None)]
 
 
 def test_stop_past_midnight_belongs_to_the_previous_service_day(con):

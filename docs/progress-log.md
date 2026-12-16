@@ -181,3 +181,11 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - First results (27 Oct, 1-2 Nov): on time about 56-61% for buses, 68-77% subway, 71-76% rail, 48-54% light rail (35-45% of light rail stops early). Least punctual in the weekday morning rush (2 weekdays only): buses 451, 52, 38, 36, 435, 31, then Green Line E (mostly early).
 - Tests: 2 dbt tests (window edges, local hour, configurable window). 59 laptop tests pass (Kafka not running, so its 4 tests were skipped).
 - Next: Session 12, dbt tests and docs.
+
+## 2026-12-16 (Session 11b, added): Passenger impact metrics
+- Own metric system on top of the on-time share (supervisor's request): periods (weekday AM/PM peak, off-peak, weekend), excess waiting time for frequent routes, lost minutes per arrival (late = delay, missed = wait for the next trip), buffer time (p95 - median), severity bands, and lost minutes per weekday as an impact score. New dbt models int_scheduled_stops, int_wait_windows, mart_route_passenger_impact and analysis highest_passenger_impact_peak.
+- Found while checking: early *arrivals* are not missed trips for subway, rail and ferries (they wait, or it is the last stop). stop_delays now keeps departure times and GTFS pickup_type; recomputed the 3 days with identical results. Ferry lost minutes fell from ~20 to 1-3 per arrival.
+- Found while checking: whole-period windows threw away too much (11 subway off-peak windows); hourly windows give 1,709.
+- Results (3 days): lost minutes per arrival in the weekday peaks: bus 6.7-7.8, light rail 4.1-4.6, rail 3.6-4.6, subway 2.9-3.4, ferry 1.1-1.4. Most costly routes for commuters: 70, 34E, 240, 28, 66 (not the least punctual ones). Blue Line disruption on 2 Nov (26 cancelled trips) shows in excess wait.
+- Tests: 6 new dbt scenarios checked by hand (bunching: excess wait exactly 50 s; missed trip = 30 min; early arrival that departs on time is not missed; periods in local time; unobserved hour excluded; buffer time) and 1 new delay test (departure kept apart from arrival). 66 laptop tests pass (Kafka tests skipped, Docker off).
+- Next: Session 12, dbt tests and docs (include a uniqueness test on the stop_delays key).

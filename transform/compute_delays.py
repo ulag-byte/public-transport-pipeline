@@ -53,6 +53,10 @@ def compute(con, city, timezone, start, end, max_lead_seconds=MAX_LEAD_SECONDS):
     params = {"city": city, "timezone": timezone, "start": start, "end": end,
               "max_lead_seconds": max_lead_seconds}
     con.execute(f"CREATE TABLE IF NOT EXISTS stop_delays AS SELECT * FROM ({QUERY}) LIMIT 0", params)
+    expected = [c[0] for c in con.execute(f"DESCRIBE SELECT * FROM ({QUERY})", params).fetchall()]
+    existing = [c[0] for c in con.execute("DESCRIBE stop_delays").fetchall()]
+    if existing != expected:
+        raise RuntimeError("stop_delays has an older layout: DROP TABLE stop_delays, then recompute every date")
     con.begin()
     try:
         con.execute("DELETE FROM stop_delays WHERE city = ? AND service_date BETWEEN ? AND ?", [city, start, end])

@@ -23,8 +23,16 @@ vars:
   # On time = from 1 min early to 5 min late (delay in seconds; positive = late).
   on_time_early_seconds: 60
   on_time_late_seconds: 300
-  # Morning rush: weekdays, scheduled local time from 07:00 to before 10:00.
-  rush_start_hour: 7
-  rush_end_hour: 10
+  # Weekday peaks, scheduled local hour (start inclusive, end exclusive).
+  am_peak_start_hour: 7
+  am_peak_end_hour: 10
+  pm_peak_start_hour: 16
+  pm_peak_end_hour: 19
+  # Severity bands for late arrivals (seconds); more than on_time_early_seconds early = missed.
+  noticed_seconds: 60
+  disruptive_seconds: 300
+  severe_seconds: 600
+  # Frequent service: median planned gap between buses at most this (5+ per hour).
+  frequent_headway_minutes: 12
   # Routes with fewer stop events are left out of rankings.
   min_stop_events: 200
