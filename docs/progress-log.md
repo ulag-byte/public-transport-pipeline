@@ -197,3 +197,10 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - New pytest plants four faults (duplicate key, unknown status, 25 h delay, unknown city); each is caught by the matching test. 67 laptop tests pass (Kafka tests skipped, Docker off).
 - Every model and column described; checked by script against the real columns. Docs site with lineage graph: `dbt docs serve` (screenshot for the write-up: student).
 - Next: Session 13, data quality layer (Great Expectations).
+
+## 2026-12-16 (Session 13): Data quality layer
+- quality/checks.py + quality/run_quality.py: five checks per city and day (archive gaps from the S3 listing, feed age, impossible speeds, positions outside the stops' area, trips not in the timetable), computed in DuckDB and validated with Great Expectations 1.x. Thresholds in config/quality.yaml. Results appended to `quality_results`; Markdown report in data/quality/.
+- Tests: clean data passes; five injected faults each fail exactly their own check. 76 laptop tests pass (Kafka tests skipped, Docker off).
+- Fixed while checking: days were taken from each vehicle report's own time, which created extra "days" from reports sent before midnight; now the UTC fetch day.
+- Results: S3 archive complete on every full day 27 Oct - 15 Dec (288,002 files, no gap over 90 s); only 26 Oct fails (collection started 19:36 UTC). 27 Oct and 1-3 Nov: all checks pass (feeds at most 4 s old, 0.03-0.04% impossible moves, unknown trips at most 0.05%).
+- Next: Session 14, Dagster.

@@ -33,6 +33,7 @@ logs/
 
 # --- Qualification work drafts (local only) ---
 docs/srs-draft.docx
+docs/srs-draft-build.js
 ~$*.docx
 
 # --- Editor / OS / personal settings ---

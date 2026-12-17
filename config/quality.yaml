@@ -1,0 +1,22 @@
+# Data quality thresholds for quality/run_quality.py (decisions.md, 2026-12-16).
+# The same for every city; the city's area comes from its own timetable stops.
+
+collection:            # gaps in the S3 archive, per feed and UTC day
+  max_gap_seconds: 90  # a longer gap between two archived files counts as missing time
+  min_coverage: 0.99   # share of the day covered by files
+
+freshness:             # age of the feed when we fetched it, per feed and UTC day
+  max_feed_age_seconds: 120
+  min_fresh_share: 0.99
+
+speed:                 # moves between a vehicle's consecutive reports, per UTC day
+  max_speed_kmh: 150   # faster than any vehicle in the network can go
+  min_move_seconds: 10 # shorter moves are GPS jitter, not travel
+  max_impossible_share: 0.001
+
+area:                  # vehicle positions, per UTC day
+  margin_km: 5         # around the bounding box of the city's timetable stops
+  max_outside_share: 0.001
+
+timetable:             # trips in the trip updates, per service date (added trips excluded)
+  max_unknown_trip_share: 0.01
