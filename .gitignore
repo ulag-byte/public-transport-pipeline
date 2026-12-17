@@ -34,6 +34,8 @@ logs/
 # --- Qualification work drafts (local only) ---
 docs/srs-draft.docx
 docs/srs-draft-build.js
+docs/software-requirements-specification/
+docs/software-requirements-specification.zip
 ~$*.docx
 
 # --- Editor / OS / personal settings ---

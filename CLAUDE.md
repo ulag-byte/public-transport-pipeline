@@ -18,7 +18,8 @@ The system collects real-time public transport data (GTFS-Realtime) 24/7 on an A
 - Plan first for anything bigger than a small change, and wait for my approval.
 - One goal per session. Small, finished, tested steps.
 - When I ask "why", give the trade-offs, not just the answer. I put these in docs/decisions.md.
-- Don't write my qualification work text for me. Outlines, fact-checks and reviews are fine.
+- AI use is allowed in this qualification work. You may draft qualification work text (e.g. the SRS); I review it and must be able to explain everything in it.
+- Never mention AI, Claude or AI assistance in qualification work documents (no notes, disclaimers or tool lists).
 - At the end of a session, remind me to commit, push, and update docs/progress-log.md.
 
 ## Design rules (always follow)
