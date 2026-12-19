@@ -30,11 +30,12 @@ Cities are configured in [config/cities.yaml](config/cities.yaml). The code cont
 | `transform/` | delay calculation (SQL on DuckDB) |
 | `dbt/` | dbt models: stop events and punctuality marts |
 | `quality/` | data quality checks (Great Expectations) |
+| `orchestration/` | Dagster assets, schedules and alerts |
 | `infra/` | docker-compose (Kafka, Spark), CloudFormation, Lambda packaging, Kafka topics |
 | `tests/` | pytest tests |
 | `docs/` | plan, progress log, design decisions, AWS setup |
 
-Planned: `orchestration/`, `dashboard/`.
+Planned: `dashboard/`.
 
 ## Setup (Windows, Python 3.12)
 
@@ -129,6 +130,17 @@ Builds the staging views, the intermediate tables and the marts in `data/transit
 ```
 
 Checks per city and day: gaps in the S3 archive, feed age, impossible vehicle speeds, positions outside the area of the city's stops, and trips not in the timetable (needs `stop_delays` for those dates). Thresholds are in `config/quality.yaml`. Results are added to the `quality_results` table and a Markdown report goes to `data/quality/`; the exit code is 1 if a check failed. The S3 listing is read-only and cached in `data/quality/archive_listing/`.
+
+### 10. Orchestration (Dagster)
+
+```powershell
+New-Item -ItemType Directory -Force .dagster | Out-Null; Copy-Item orchestration\dagster.yaml .dagster\
+$env:DAGSTER_HOME = (Resolve-Path .dagster).Path
+.venv\Scripts\dagster dev -m orchestration.definitions          # UI on http://localhost:3000, schedules and alerts on
+.venv\Scripts\dagster asset materialize -m orchestration.definitions --select "group:ingestion or group:transform or group:quality or group:dbt" --partition-range "2026-11-01...2026-11-02"
+```
+
+The first two lines are needed once per terminal. The last line runs every step for a date range without the UI. A failed run (a crashed step, a failed dbt test or quality check) sends an email through the monitoring stack's SNS topic, for runs launched by `dagster dev` (UI, schedules); a terminal run reports its failure in the terminal.
 
 ### Full data on a temporary EC2 server
 

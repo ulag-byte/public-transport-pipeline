@@ -148,10 +148,11 @@ def main():
     parser.add_argument("--checks", nargs="+", choices=ALL_CHECKS, default=ALL_CHECKS)
     parser.add_argument("--db", default=DEFAULT_DB)
     parser.add_argument("--bucket", default=ARCHIVE_BUCKET)
+    parser.add_argument("--config", default=CONFIG, help="thresholds (default config/quality.yaml)")
     args = parser.parse_args()
     end = args.end or args.start
 
-    with open(CONFIG, encoding="utf-8") as f:
+    with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f)
     lister = None
     if "collection" in args.checks:

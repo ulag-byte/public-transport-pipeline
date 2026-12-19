@@ -1,0 +1,10 @@
+# Copy to $DAGSTER_HOME (.dagster/) once; see README.
+telemetry:
+  enabled: false
+
+# One run at a time: every step writes to the same DuckDB file.
+run_coordinator:
+  module: dagster.core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 1

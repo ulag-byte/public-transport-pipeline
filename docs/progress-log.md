@@ -204,3 +204,18 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - Fixed while checking: days were taken from each vehicle report's own time, which created extra "days" from reports sent before midnight; now the UTC fetch day.
 - Results: S3 archive complete on every full day 27 Oct - 15 Dec (288,002 files, no gap over 90 s); only 26 Oct fails (collection started 19:36 UTC). 27 Oct and 1-3 Nov: all checks pass (feeds at most 4 s old, 0.03-0.04% impossible moves, unknown trips at most 0.05%).
 - Next: Session 14, Dagster.
+
+## 2026-12-19: Full data on EC2 (extra session)
+- Built infra/processor/ (setup.sh, run_all.sh), infra/aws/processor-s3-policy.json and transform/export_results.py (small results database for the dashboard; 9.7 MB for 4 days). 1 new test.
+- Temporary server transit-processor (m7i-flex.large, the largest Free plan type; 100 GB) with a role that can read raw/ and write only processed/. Code copied with git archive (private repository, no token on the server).
+- Checked: 27 Oct on the server gives exactly the laptop's results (1,474,584 + 69,037,798 rows, 389,942 stop_delays rows, median +146 s). About 7.5 min per day (download 37 s instead of 3 min).
+- Full run started: UTC days 26 Oct - 19 Dec, delays for service dates 27 Oct - 18 Dec, then dbt, quality checks and upload to processed/. Results still to check (Session 18).
+
+## 2026-12-19 (Session 14): Dagster
+- orchestration/definitions.py: assets for the timetable tables, decoded UTC days, stop delays per service date (depends on the decoded days before, on and after it), every dbt model (dagster-dbt) and the quality results with 6 asset checks. Schedules: timetables 00:00 UTC, decoding 01:00 UTC, the rest follows when its inputs exist. One run at a time. dagster-webserver 1.13.24 added (the UI).
+- Alert: a run-failure sensor publishes to the monitoring stack's SNS topic (email); topic read from the stack, no ARN or password in code.
+- Changed from plan.md: decoding daily, not hourly; Dagster in the laptop environment, not Docker (decisions.md).
+- Done-when: one command ran every step for 2 Nov (decode 6 min, delays 45 s, quality 14 s, dbt 36 s); results identical (454,520 stop_delays rows, median +110 s; 1,021,858 events); all quality checks passed. Alert test: a run with a deliberately strict speed limit failed only the impossible_speed check; the sensor sent the email and it arrived.
+- Found: a terminal `asset materialize` run is not seen by the failure sensor (only runs launched by Dagster); documented.
+- Tests: 4 new (dependencies, service date needs D-1..D+1, quality check results, alert message with a fake SNS).
+- Next: Session 15, dashboard.

@@ -19,6 +19,7 @@ dbt-duckdb==1.11.0
 great_expectations==1.23.2
 dagster==1.13.24
 dagster-dbt==0.29.24
+dagster-webserver==1.13.24
 
 # Dashboard, analysis, weather
 streamlit==1.64.0
