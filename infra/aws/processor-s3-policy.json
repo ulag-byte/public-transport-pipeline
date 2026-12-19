@@ -1,0 +1,23 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListTheBucket",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::transit-pipeline-raw-161464500203"
+    },
+    {
+      "Sid": "ReadRawFiles",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::transit-pipeline-raw-161464500203/raw/*"
+    },
+    {
+      "Sid": "ReadAndWriteProcessedFilesOnly",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::transit-pipeline-raw-161464500203/processed/*"
+    }
+  ]
+}
