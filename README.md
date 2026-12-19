@@ -130,6 +130,18 @@ Builds the staging views, the intermediate tables and the marts in `data/transit
 
 Checks per city and day: gaps in the S3 archive, feed age, impossible vehicle speeds, positions outside the area of the city's stops, and trips not in the timetable (needs `stop_delays` for those dates). Thresholds are in `config/quality.yaml`. Results are added to the `quality_results` table and a Markdown report goes to `data/quality/`; the exit code is 1 if a check failed. The S3 listing is read-only and cached in `data/quality/archive_listing/`.
 
+### Full data on a temporary EC2 server
+
+Used once for the whole collection period (decisions.md, 2026-12-19). The IAM role uses `infra/aws/processor-s3-policy.json`; the server is an m7i-flex.large with Ubuntu 24.04 and a 100 GB disk.
+
+```powershell
+git archive -o build/code.tar.gz HEAD; scp -i $key build/code.tar.gz "ubuntu@${ip}:~/"
+ssh -i $key "ubuntu@$ip" "mkdir -p project && tar xzf code.tar.gz -C project && bash project/infra/processor/setup.sh"
+ssh -i $key "ubuntu@$ip" "cd project && mkdir -p logs && tmux new -d -s full 'bash infra/processor/run_all.sh 2026-10-26 2026-12-19 2026-10-27 2026-12-18 2>&1 | tee -a logs/full.log'"
+```
+
+Arguments: first and last UTC day to decode, first and last service date. Finished steps are skipped on a re-run. Results go to `s3://transit-pipeline-raw-161464500203/processed/`; the laptop needs only `processed/results.duckdb`.
+
 ### Batch alternative to steps 4-6
 
 ```powershell
