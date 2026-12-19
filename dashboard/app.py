@@ -1,0 +1,17 @@
+"""Transit punctuality dashboard. Run: streamlit run dashboard/app.py"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # so `dashboard` imports work
+
+import streamlit as st
+
+st.set_page_config(page_title="Transit punctuality", layout="wide")
+here = Path(__file__).parent
+page = st.navigation([
+    st.Page(here / "page_map.py", title="Vehicle map", default=True),
+    st.Page(here / "page_punctuality.py", title="Punctuality"),
+    st.Page(here / "page_impact.py", title="Passenger impact"),
+    st.Page(here / "page_quality.py", title="Data quality"),
+])
+page.run()

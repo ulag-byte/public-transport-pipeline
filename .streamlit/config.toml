@@ -1,0 +1,8 @@
+[browser]
+gatherUsageStats = false   # no usage statistics sent to Streamlit
+
+[theme]
+base = "light"             # chart colours are chosen and checked for the light background
+
+[server]
+headless = true

@@ -31,11 +31,11 @@ Cities are configured in [config/cities.yaml](config/cities.yaml). The code cont
 | `dbt/` | dbt models: stop events and punctuality marts |
 | `quality/` | data quality checks (Great Expectations) |
 | `orchestration/` | Dagster assets, schedules and alerts |
+| `dashboard/` | Streamlit dashboard |
 | `infra/` | docker-compose (Kafka, Spark), CloudFormation, Lambda packaging, Kafka topics |
 | `tests/` | pytest tests |
 | `docs/` | plan, progress log, design decisions, AWS setup |
 
-Planned: `dashboard/`.
 
 ## Setup (Windows, Python 3.12)
 
@@ -141,6 +141,14 @@ $env:DAGSTER_HOME = (Resolve-Path .dagster).Path
 ```
 
 The first two lines are needed once per terminal. The last line runs every step for a date range without the UI. A failed run (a crashed step, a failed dbt test or quality check) sends an email through the monitoring stack's SNS topic, for runs launched by `dagster dev` (UI, schedules); a terminal run reports its failure in the terminal.
+
+### 11. Dashboard (Streamlit)
+
+```powershell
+.venv\Scripts\streamlit run dashboard/app.py
+```
+
+Opens on http://localhost:8501. Pages 2-4 read `data/results.duckdb` if it exists (download it from `s3://transit-pipeline-raw-161464500203/processed/results.duckdb` after the full run), else `data/transit.duckdb`. The map plays a whole local day minute by minute (slider, play/pause, speed); it reads `data/parquet` or `data/stream` and the timetables in `data/transit.duckdb`, and needs internet for the map library (unpkg) and the OpenStreetMap background. Other files: environment variables `RESULTS_DB`, `TIMETABLE_DB`, `MAP_SOURCES` (folders separated by `;`).
 
 ### Full data on a temporary EC2 server
 

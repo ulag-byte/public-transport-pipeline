@@ -219,3 +219,12 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - Found: a terminal `asset materialize` run is not seen by the failure sensor (only runs launched by Dagster); documented.
 - Tests: 4 new (dependencies, service date needs D-1..D+1, quality check results, alert message with a fake SNS).
 - Next: Session 15, dashboard.
+
+## 2026-12-19 (Session 15): Dashboard
+- dashboard/ (Streamlit): vehicle map at any moment (decoded archive or streaming output), punctuality ranking and weekday/hour heatmap, passenger impact page with plain-language explanations, data quality page with collection gaps. City selector from the `cities` table, all times local.
+- Map delay = predicted arrival at the next stop minus the timetable; bands from the dbt vars. Colours checked with a colour-vision-deficiency validator.
+- Checked in the browser: all four pages. Route 451 on 2 Nov 19.8% on time over 450 stop events (same as from stop_delays); 784 vehicles on the map at 08:15 on 2 Nov, exactly the vehicles that reported then.
+- Fixed while checking: the collection-gaps chart stacked both feeds (now one row per feed); the Session 14 alert-test results (deliberately strict limit) were deleted from the local quality_results so they do not show as real failures.
+- Tests: 7 new (next-stop delay and the 2-minute rule, band limits, local time, each page with Streamlit's AppTest).
+- Playable map (student's request): the whole local day prepared in one query (about 15 s, cached) and played in the browser: slider 00:00-23:59, play/pause, one-minute steps, speed 1-30 min/s, live counts per delay band. Frames equal the single-moment query at 5 sample minutes. Background: OpenStreetMap tiles (Carto's tiles now need a key or did not load in the component).
+- Next: download results.duckdb when the EC2 run finishes; Session 16, weather.
