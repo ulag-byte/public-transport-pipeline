@@ -312,3 +312,9 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 ## 2026-12-23 Title: schedule adherence instead of punctuality
 - **Decision:** "Design and Implementation of a Data Pipeline for Public Transport Schedule Adherence Analysis". The supervisor recommended the term early in the project; the documents now use it. Replaces the title of 2026-10-13.
 - **Dashboard:** its labels changed the same way (text only, after the code freeze). Table and file names that contain "punctuality" stay, so no model or test had to change.
+
+## 2026-12-23 End of the project: no live dashboard
+- **Decision:** the project is complete with continuous collection in AWS and processing of the collected data. A dashboard that follows the current traffic is not built. No further features.
+- **Why:** the plan of October never required it: it asked for a working dashboard, an evaluation and a code freeze. "Live" was only an option of the replay producer (`--live`, built, not run through the whole pipeline) and a map page, which now plays any processed day. The questions of the project (schedule adherence, passenger impact) need many days of data, not the current minute.
+- **Trade-off:** the results are as fresh as the last processed day. The streaming path handles about 35 times real time, so a live version is possible later without a new design.
+- **Kept:** the branch `live-demo` replays recorded data through Kafka and Spark onto a moving map; it is not part of the system or of the requirements specification.
