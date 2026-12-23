@@ -4,7 +4,7 @@
 
 A qualification work (University of Latvia) by Kyryl Halchevskyi.
 
-**Working title:** Design and Implementation of a Data Pipeline for Public Transport Punctuality Analysis
+**Working title:** Design and Implementation of a Data Pipeline for Public Transport Schedule Adherence Analysis
 
 The system collects real-time public transport data (GTFS-Realtime) 24/7 on an AWS EC2 server, streams it through Kafka and Spark on a laptop, compares it with the static timetable (GTFS) to compute delays, checks data quality, models the results with dbt, and shows them on a Streamlit dashboard.
 

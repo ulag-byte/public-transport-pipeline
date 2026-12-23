@@ -308,3 +308,7 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 ## Early October 2026: Verified library versions
 - **Decision:** pin the versions in CLAUDE.md (tested together on Python 3.12).
 - **Why:** gtfs-realtime-bindings 3.0.0 requires protobuf 7+, but dbt requires protobuf below 7; 2.2.0 decodes identically. Dagster chosen over Airflow because Airflow's Docker setup needs at least 4 GB of memory before Kafka and Spark are added.
+
+## 2026-12-23 Title: schedule adherence instead of punctuality
+- **Decision:** "Design and Implementation of a Data Pipeline for Public Transport Schedule Adherence Analysis". The supervisor recommended the term early in the project; the documents now use it. Replaces the title of 2026-10-13.
+- **Dashboard:** its labels changed the same way (text only, after the code freeze). Table and file names that contain "punctuality" stay, so no model or test had to change.

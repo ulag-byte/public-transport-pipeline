@@ -12,13 +12,13 @@ from dashboard.common import query, selected_city
 
 city, timezone = selected_city()
 db = str(data.results_db())
-st.title("Punctuality")
+st.title("Schedule adherence")
 st.caption("On time = from 1 minute early to 5 minutes late (configurable in dbt). "
            "Dates are service dates; hours are local scheduled hours.")
 
 daily = query(db, "SELECT * FROM mart_route_punctuality_daily WHERE city = ?", [city])
 if daily.empty:
-    st.info("No punctuality data for this city yet.")
+    st.info("No schedule adherence data for this city yet.")
     st.stop()
 
 dates = sorted(daily["service_date"].dt.date.unique())
@@ -42,7 +42,7 @@ for col, name in [("on", "On time"), ("early", "Early"), ("late", "Late")]:
 ranking["Mean delay (min)"] = ranking["delay"] / ranking["stop_events"] / 60
 ranking = ranking.sort_values("On time")
 
-st.subheader("Least punctual routes")
+st.subheader("Routes with the lowest on-time share")
 if ranking.empty:
     st.info("No route has that many stop events in this selection.")
 else:
