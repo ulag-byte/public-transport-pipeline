@@ -254,6 +254,27 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 - **Rejected:** a looser test (the averages of small routes would contain delays of -10 days); a limit of 2 h (would also remove real disruptions, 266 arrivals).
 - **Known limit:** on 11 Nov, 37 subway arrivals got a delay of about 4 h because predictions left the feed together at 03:58 local time, after the end of service. They stay in: they cannot be told apart from a real disruption by their size.
 
+## 2026-12-23 Performance of the streaming path (Session 17)
+- **Method:** `evaluation/run_performance.py` replays the archive from 2 Nov 12:00 UTC (Monday, 07:00 in Boston) into empty topics, with a new output folder per run. Latency = from a message's arrival in Kafka to the end of its batch, when its rows can be read; the clock difference between the container and the laptop is subtracted and the first 60 s (Spark's start) are left out. CPU and memory from `docker stats` about every 5 s (100% = one logical CPU of 12).
+- **Changed from plan.md ("the same day at every speed"):** a day at 1x takes 24 hours. Every run starts at the same moment and lasts 5-15 minutes; the maximum speed is measured as a 3-hour backlog that Spark works through without waiting.
+
+| Run | Sent, messages/s | Median batch | Latency median / 95% | Spark CPU | Result |
+| --- | --- | --- | --- | --- | --- |
+| 1x, 30 s batches | 87 | 15.5 s | 38 / 40 s | 125% | keeps up |
+| 1x, 10 s batches | 92 | 15.6 s | 16 / 16 s | 122% | keeps up |
+| 1x, 10 s batches, container disk | 93 | 3.7 s | not measured | 104% | keeps up |
+| 10x | 802 | 22 s | 38 / 52 s | 278% | keeps up |
+| 60x | 4,459 | 173 s | 248 / 343 s | 726% | falls behind: 1.4 million messages waiting after 10 min |
+| maximum | backlog | 177 s | - | 650% | 2,375 messages/s |
+| maximum, container disk | backlog | 170 s | - | 797% | 2,478 messages/s |
+
+- **Capacity:** Spark processes about 2,400-2,600 messages/s, about 35 times real time for this part of the day. The producer reaches about 15,000 messages/s and Kafka uses less than half a CPU, so neither is the limit.
+- **Bottleneck under high load: calculation.** Spark uses 6.5-8 CPUs, close to the 8 that its 8 shuffle tasks can use, and writing to the container's own disk instead of the shared Windows folder makes it only 4% faster. Trip updates cost the most: each becomes one row per stop.
+- **Bottleneck in small batches: the shared Windows folder.** A batch of 2,500 messages takes 15.6 s there and 3.7 s on the container's disk. The cost is many small files (output, checkpoint, state), nearly the same for every batch, so it dominates small batches and disappears in large ones.
+- **Latency at 1x is mostly waiting for the next batch:** with 10 s instead of 30 s between batches the median falls from 38 to 16 s. The archive has one file per 30 s, so messages arrive in bursts and the exact value depends on where the burst falls between two batches.
+- **Kept as it is:** output in the Windows folder, because the dashboard and DuckDB read it there, and 30 s batches keep up easily with the live feed. Possible improvement: checkpoint and output on a Docker volume, at the cost of copying results out for the dashboard.
+- **Limits:** one laptop runs the producer, Kafka and Spark together, so the numbers describe this setup, not a cluster. One run per setting; the backlog runs have 2 batches and the 60x run 3 after the warm-up. At 60x the latency only covers messages that were processed, so the real delay is longer. Spark reached its 5 GB container limit at 60x and maximum speed without failing. Latency does not include the collector's 30 s interval.
+
 ## 2026-12-19 Orchestration with Dagster (Session 14)
 - **Assets, not jobs of tasks:** each step is described by the data it produces (timetable tables, decoded UTC days, stop delays per service date, dbt models, quality results), so Dagster knows the dependencies, shows what is up to date and draws the lineage from the S3 archive to the marts. Each asset runs the same command-line step as the README (`orchestration/definitions.py`), so there is one implementation of every step; Dagster adds order, schedules, history and alerts.
 - **Partitions:** one per UTC day (decoding, quality) or service date (delays), from 26 Oct. A service date depends on the decoded days before, on and after it (predictions start before midnight, trips run past it). `BackfillPolicy.single_run()`: a date range runs as one command, since every script accepts a range.

@@ -32,6 +32,7 @@ Cities are configured in [config/cities.yaml](config/cities.yaml). The code cont
 | `quality/` | data quality checks (Great Expectations) |
 | `orchestration/` | Dagster assets, schedules and alerts |
 | `dashboard/` | Streamlit dashboard |
+| `evaluation/` | performance measurements of the streaming path, with results |
 | `infra/` | docker-compose (Kafka, Spark), CloudFormation, Lambda packaging, Kafka topics |
 | `tests/` | pytest tests |
 | `docs/` | plan, progress log, design decisions, AWS setup |
@@ -170,6 +171,15 @@ Arguments: first and last UTC day to decode, first and last service date. Finish
 ```
 
 Decodes the archive straight into `data/parquet/` (same columns). Used as the reference for checking the streaming path.
+
+### Performance measurements
+
+```powershell
+.venv\Scripts\python -m evaluation.run_performance
+.venv\Scripts\python -m evaluation.analyse_performance
+```
+
+Replays the morning of 2 Nov at 1x, 10x, 60x and maximum speed (about 1 hour 10 minutes, needs Docker; the raw files of 2 Nov must be in `data/raw/`). It deletes and recreates the two Kafka topics before each run. The second command writes tables and charts to `evaluation/results/`.
 
 ## Tests
 

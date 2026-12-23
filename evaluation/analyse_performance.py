@@ -97,7 +97,8 @@ def load_run(folder):
         steady = batches
     else:
         steady = batches[batches["start"] >= info["replay_started"] + WARM_UP_SECONDS]
-        latency = latencies(sent_messages(folder), steady)
+        if (folder / "output").exists():  # a container_disk run leaves no output to read
+            latency = latencies(sent_messages(folder), steady)
     origin = info["replay_started"] if "backlog_hours" not in info else batches["start"].min()
     for table in (batches, samples):
         table.insert(0, "run", info["run"])
@@ -116,15 +117,15 @@ def charts(summary, batches, samples):
         facet=alt.Facet("run:N", sort=timed, columns=2, title=None),
     ).properties(width=300, height=140).resolve_scale(y="independent", x="independent")
 
-    delay = summary[summary["run"].isin(timed)].melt("run", ["latency_median_s", "latency_p95_s"], "measure", "seconds")
+    delay = summary[summary["run"].isin(timed)].dropna(subset="latency_median_s").melt("run", ["latency_median_s", "latency_p95_s"], "measure", "seconds")
     delay["measure"] = delay["measure"].map({"latency_median_s": "median", "latency_p95_s": "95th percentile"})
     base = alt.Chart(delay).encode(x=alt.X("seconds:Q", title="Seconds from Kafka to readable Parquet"),
                                    y=alt.Y("measure:N", sort=["median", "95th percentile"], title=None))
     yield "latency", alt.layer(base.mark_bar(color=BLUE, size=14, cornerRadiusEnd=4),
                                base.mark_text(align="left", dx=4).encode(text=alt.Text("seconds:Q", format=",.0f"))
-                               ).properties(width=420, height=50).facet(row=alt.Row("run:N", sort=timed, title=None))
+                               ).properties(width=420, height=50).facet(row=alt.Row("run:N", sort=timed, title=None, header=alt.Header(labelAngle=0, labelAlign="left")))
 
-    base = alt.Chart(summary).encode(x=alt.X("processed_per_busy_second:Q", title="Messages Spark processed per second of work"),
+    base = alt.Chart(summary).encode(x=alt.X("processed_per_busy_second:Q", title="Messages processed per second of batch time"),
                                      y=in_order)
     yield "throughput", alt.layer(base.mark_bar(color=BLUE, size=16, cornerRadiusEnd=4),
                                   base.mark_text(align="left", dx=4).encode(

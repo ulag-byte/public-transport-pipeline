@@ -236,3 +236,10 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - The laptop's service dates are all dry, so the weather finding needs the full data.
 - Next: resume the EC2 run with 19-22 Dec; Session 17, performance.
 - The resumed run decoded up to 23 Dec, computed 57 service dates and built int_stop_events within the memory limit, then a dbt test stopped it: 181 delays over 12 h, caused by faults in the live feed. Fix: status `implausible time` for arrivals more than 6 h off (302 of 21.4 million; decisions.md). Only the 10 affected service dates need recomputing.
+
+## 2026-12-23 (Session 17): Performance
+- evaluation/run_performance.py and analyse_performance.py: seven runs (1x with 30 s and 10 s batches, 10x, 60x, maximum; two repeated on the container's own disk). Tables and charts in evaluation/results/. The replay producer accepts a time window (--from/--to); the Spark job can save each batch's metrics.
+- Results: real time and 10x keep up (median latency 38 s; 16 s with 10 s batches); 60x falls behind. Capacity about 2,400-2,600 messages/s, about 35 times real time.
+- Bottleneck: calculation under high load (8 parallel tasks busy); in small batches the shared Windows folder (15.6 s per batch, 3.7 s on the container's disk). Details in decisions.md.
+- Tests: 105 laptop tests (Kafka running) and 9 Spark tests pass.
+- Next: Session 18, completeness and findings, with the full data from the server.
