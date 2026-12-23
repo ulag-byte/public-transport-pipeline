@@ -232,6 +232,21 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 - **Checked:** 27 Oct processed on the server alone gives exactly the laptop's results: 1,474,584 vehicle rows, 69,037,798 trip update rows, 389,942 stop_delays rows, median +146 s. Download 37 s (3 min on the laptop), decoding 6.5 min.
 - **Days:** UTC days 26 Oct - 19 Dec decoded; delays for service dates 27 Oct - 18 Dec (26 Oct is incomplete, collection started 19:36 UTC; 19 Dec is still being collected, but its morning is needed for 18 Dec trips past midnight).
 
+## 2026-12-23 Weather (Session 16)
+- **Source:** Open-Meteo's archive API: no key, free for non-commercial use, CC BY 4.0 (credited on the dashboard page and in the README). Called with Python's standard library, like the other downloads: one plain JSON request, so the `openmeteo-requests` client from the plan was not needed.
+- **Place:** one point per city, the median stop position of the newest timetable, so no coordinates in code or config (rule 1). Limit: one point stands for the whole city, while commuter rail reaches far beyond it.
+- **Hour:** Open-Meteo gives rain and snow as the sum of the hour before the time stamp, so the value at 08:00 is stored as the hour starting 07:00. For the current day the API also returns forecasts; hours not yet past are skipped.
+- **Classes:** snow = any snowfall, rain = at least 0.1 mm in the hour (the API's smallest step, dbt var `wet_hour_mm`), else dry. An arrival gets the weather of its scheduled hour.
+- **Fair comparison:** wet and dry hours are compared inside the same period (peaks, off-peak, weekend), then averaged with the wet arrivals as weights. A plain average would blame the rain for delays of the rush hour it fell in. Rejected: a regression with route and hour effects (harder to explain for one finding).
+- **What it does not show:** a link, not a cause. Rainy hours come in a few long spells, so arrivals in them are not independent; the number of hours is shown next to every result.
+- **Bug fixed on the way:** the Passenger impact page looked for period names that do not exist in the marts (`weekday_am_peak` instead of `weekday AM peak`) and the test data had the same wrong names, so the test passed. Both now use the names from `dbt/macros/period.sql`.
+
+## 2026-12-23 Memory limit for DuckDB on the processing server
+- **Problem:** the full run decoded every day and computed all 53 service dates, then Linux killed dbt for lack of memory while it built `int_stop_events` (a join of two tables of about 20 million rows). By default DuckDB uses up to 80% of the machine's memory; with Python and four dbt threads on 2 CPUs that was more than the 8 GB available.
+- **Fix:** `DUCKDB_MEMORY_LIMIT` (4 GB on the server) and `DBT_THREADS` (2) for dbt and the quality checks. Above the limit DuckDB writes intermediate data to disk: slower, but it finishes. `preserve_insertion_order: false` lets it write large tables without keeping their row order in memory (no model relies on row order).
+- **Also fixed:** the run script ignored every failure of the quality step. Now only exit code 1 passes (a check failed, which is a result); a killed process stops the run.
+- **Rejected:** a larger server (not available on the Free plan); building the models per week (more code, and the results would be the same).
+
 ## 2026-12-19 Orchestration with Dagster (Session 14)
 - **Assets, not jobs of tasks:** each step is described by the data it produces (timetable tables, decoded UTC days, stop delays per service date, dbt models, quality results), so Dagster knows the dependencies, shows what is up to date and draws the lineage from the S3 archive to the marts. Each asset runs the same command-line step as the README (`orchestration/definitions.py`), so there is one implementation of every step; Dagster adds order, schedules, history and alerts.
 - **Partitions:** one per UTC day (decoding, quality) or service date (delays), from 26 Oct. A service date depends on the decoded days before, on and after it (predictions start before midnight, trips run past it). `BackfillPolicy.single_run()`: a date range runs as one command, since every script accepts a range.

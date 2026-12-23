@@ -49,6 +49,13 @@ def make_db(path):
                 "last_seen_at TIMESTAMP, predictions BIGINT, delay_seconds INTEGER, departure_delay_seconds INTEGER, "
                 "pickup_type VARCHAR, match_status VARCHAR)")
 
+    # Rain 07:00-08:00 local on Monday; snow at 16:00; the other hours of the scenarios are dry.
+    con.execute("CREATE TABLE weather_hourly (city VARCHAR, hour_start TIMESTAMP, temperature_c DOUBLE, "
+                "precipitation_mm DOUBLE, snowfall_cm DOUBLE)")
+    con.execute("INSERT INTO weather_hourly VALUES ('a', '2026-11-02 12:00', 5, 0.1, 0), "
+                "('a', '2026-11-02 13:00', 5, 0, 0), ('a', '2026-11-02 21:00', 0, 0.3, 0.2), "
+                "('a', '2026-11-03 03:00', 0, 0, 0), ('a', '2026-11-07 12:00', 5, 0, 0)")
+
     # R1: delays at the edges of the on-time window, plus one stop that was never observed.
     for i, delay in enumerate([-61, -60, 0, 300, 301]):
         stop(con, "R1", f"T{i}", "2026-11-02 12:30", delay)
@@ -158,6 +165,12 @@ def test_early_arrival_is_not_missed_if_it_departs_on_time_or_no_one_boards(db):
     assert query(db, "SELECT delay_seconds, missed, severity, lost_minutes FROM int_stop_events "
                      "WHERE route_id = 'R6' ORDER BY scheduled_time") == [
         (-180, False, "not noticed", 0.0), (-180, False, "not noticed", 0.0)]
+
+
+def test_arrivals_get_the_weather_of_their_scheduled_hour(db):
+    assert query(db, "SELECT period, weather, weather_hours, stop_events FROM mart_weather_delay ORDER BY 1, 2") == [
+        ("weekday AM peak", "dry", 1, 1), ("weekday AM peak", "rain", 1, 15),
+        ("weekday PM peak", "snow", 1, 1), ("weekday off-peak", "dry", 1, 1), ("weekend", "dry", 1, 1)]
 
 
 def test_buffer_time(db):

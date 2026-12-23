@@ -101,3 +101,26 @@ models:
         description: City key.
       - name: timezone
         description: IANA timezone name, e.g. America/New_York.
+
+  - name: stg_weather
+    description: Hourly weather at the middle of the city's stops, classed as dry, rain or snow.
+    columns:
+      - name: city
+        description: City key.
+        data_tests: [not_null]
+      - name: hour_start
+        description: Start of the hour, UTC.
+        data_tests: [not_null]
+      - name: temperature_c
+        description: Air temperature at the end of the hour, degrees C.
+      - name: precipitation_mm
+        description: Rain, showers and melted snow in the hour, mm.
+      - name: snowfall_cm
+        description: Snowfall in the hour, cm.
+      - name: weather
+        description: snow (any snowfall), rain (at least wet_hour_mm) or dry.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [dry, rain, snow]

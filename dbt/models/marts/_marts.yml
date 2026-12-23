@@ -109,3 +109,23 @@ models:
       - {name: noticed_share, description: Share 1-5 min late.}
       - {name: disruptive_share, description: Share 5-10 min late.}
       - {name: severe_share, description: Share over 10 min late.}
+
+  - name: mart_weather_delay
+    description: Punctuality in dry, rainy and snowy hours, per mode and period (a link, not proof of cause).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city, mode, period, weather]
+    columns:
+      - *city
+      - *mode
+      - {name: period, description: "weekday AM peak, weekday PM peak, weekday off-peak or weekend."}
+      - {name: weather, description: "Weather of the scheduled hour: dry, rain or snow.", data_tests: [not_null]}
+      - {name: weather_hours, description: Number of distinct hours behind the row; few hours = weak evidence.}
+      - {name: service_dates, description: Number of service dates behind the row.}
+      - *stop_events
+      - *on_time_share
+      - *early_share
+      - *late_share
+      - *mean_delay
+      - *median_delay

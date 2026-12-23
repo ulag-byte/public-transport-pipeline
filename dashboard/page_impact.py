@@ -27,10 +27,8 @@ if impact.empty:
     st.info("No passenger impact data for this city yet.")
     st.stop()
 
-periods = {"weekday_am_peak": "Weekday morning peak", "weekday_pm_peak": "Weekday evening peak",
-           "weekday_off_peak": "Weekday off-peak", "weekend": "Weekend"}
-present = [p for p in periods if p in set(impact["period"])]
-period = st.radio("Period", present, format_func=lambda p: periods[p], horizontal=True)
+present = [p for p in data.PERIODS if p in set(impact["period"])]
+period = st.radio("Period", present, horizontal=True)
 part = impact[impact["period"] == period].sort_values("lost_minutes_per_day", ascending=False)
 
 st.subheader("Routes that cost passengers the most")

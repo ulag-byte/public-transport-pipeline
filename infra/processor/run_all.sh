@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Full batch run on the processing server (decisions.md, 2026-12-19):
 # timetables -> decode each UTC day (2 at a time) -> delays per service date
-# -> dbt build -> quality checks -> results to S3 (processed/ only).
+# -> weather -> dbt build -> quality checks -> results to S3 (processed/ only).
 # Finished steps leave a marker in data/done/, so a re-run continues where it stopped.
 #
 # Usage: infra/processor/run_all.sh FIRST_DAY LAST_DAY [FIRST_SERVICE_DATE LAST_SERVICE_DATE]
@@ -18,6 +18,8 @@ BUCKET=${BUCKET:-transit-pipeline-raw-161464500203}
 PARALLEL=${PARALLEL:-2}
 UPLOAD=${UPLOAD:-1}
 export PY
+# Leave room for Python and the system on the 8 GB server; DuckDB spills the rest to disk.
+export DUCKDB_MEMORY_LIMIT=${DUCKDB_MEMORY_LIMIT:-4GB} DBT_THREADS=${DBT_THREADS:-2}
 
 mkdir -p data/done logs
 log() { echo "$(date -u +%FT%TZ) $*"; }
@@ -54,11 +56,14 @@ for day in $(days "$FIRST_SERVICE" "$LAST_SERVICE"); do
     log "delays $day in $((SECONDS - start)) s"
 done
 
+"$PY" -m ingestion.load_weather > logs/weather.log 2>&1
+log "weather loaded"
+
 (cd dbt && TRANSIT_DUCKDB_PATH=../data/transit.duckdb ../.venv/bin/dbt build > ../logs/dbt.log 2>&1)
 log "dbt build done"
 
 # Exit code 1 means a check failed; that is a result, not a reason to stop.
-"$PY" -m quality.run_quality --start "$FIRST_DAY" --end "$LAST_SERVICE" --input data/parquet > logs/quality.log 2>&1 || true
+"$PY" -m quality.run_quality --start "$FIRST_DAY" --end "$LAST_SERVICE" --input data/parquet > logs/quality.log 2>&1 || [[ $? == 1 ]]
 log "quality checks done"
 
 "$PY" -m transform.export_results --db data/transit.duckdb --out data/results.duckdb > logs/export.log 2>&1

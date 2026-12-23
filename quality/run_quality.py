@@ -162,6 +162,8 @@ def main():
 
     con = duckdb.connect(str(args.db))
     con.execute("SET TimeZone = 'UTC'")
+    if limit := os.environ.get("DUCKDB_MEMORY_LIMIT"):  # small servers: spill to disk earlier
+        con.execute(f"SET memory_limit = '{limit}'")
     summaries, skipped = [], []
     for city, city_config in load_enabled_cities().items():
         found, missing = run_checks(con, city, args.start, end, config, args.input, lister,

@@ -228,3 +228,10 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - Tests: 7 new (next-stop delay and the 2-minute rule, band limits, local time, each page with Streamlit's AppTest).
 - Playable map (student's request): the whole local day prepared in one query (about 15 s, cached) and played in the browser: slider 00:00-23:59, play/pause, one-minute steps, speed 1-30 min/s, live counts per delay band. Frames equal the single-moment query at 5 sample minutes. Background: OpenStreetMap tiles (Carto's tiles now need a key or did not load in the component).
 - Next: download results.duckdb when the EC2 run finishes; Session 16, weather.
+
+## 2026-12-23 (Session 16): Weather, and the full run repaired
+- Full EC2 run: all 55 UTC days and 53 service dates finished on 19 Dec, then dbt was killed for lack of memory while building int_stop_events, before the upload. Fix: DuckDB limited to 4 GB and dbt to 2 threads on the server (decisions.md). Checked on the laptop with 20 million rows over 54 dates and a 2.5 GB limit: dbt build finished in 5 min, no errors.
+- Weather: ingestion/load_weather.py (Open-Meteo, hourly), stg_weather, mart_weather_delay, a dashboard page, a Dagster asset, a step in run_all.sh.
+- Fixed: the Passenger impact page found no periods in the real data (wrong names on the page and in its test).
+- The laptop's service dates are all dry, so the weather finding needs the full data.
+- Next: resume the EC2 run with 19-22 Dec; Session 17, performance.

@@ -106,9 +106,10 @@ Without `--available-now` it keeps running and processes new messages every 30 s
 
 Writes the `stop_delays` table in `data/transit.duckdb` and prints a summary. A service date needs the input of that UTC date and the next one. If it stops with "older layout", the table's columns changed: drop `stop_delays` and recompute every date.
 
-### 8. Punctuality models (dbt)
+### 8. Weather and punctuality models (dbt)
 
 ```powershell
+.venv\Scripts\python -m ingestion.load_weather
 cd dbt
 ..\.venv\Scripts\dbt build
 ..\.venv\Scripts\dbt show -s least_punctual_morning_rush --limit 10
@@ -118,7 +119,7 @@ cd dbt
 cd ..
 ```
 
-Builds the staging views, the intermediate tables and the marts in `data/transit.duckdb`, from `stop_delays`: punctuality per route and day, per stop and per route/weekday/hour (`mart_route_punctuality_daily`, `mart_stop_delays`, `mart_delay_by_hour`), and what delays cost passengers per route and period (`mart_route_passenger_impact`: excess wait, lost minutes, buffer time, severity bands). The on-time window, peak hours, severity bands and the frequent-service limit are vars in `dbt/dbt_project.yml`; override one run with e.g. `--vars "{on_time_late_seconds: 360}"`.
+The first command loads hourly temperature, rain and snow from Open-Meteo (no key) for the service dates in `stop_delays` into `weather_hourly`; dbt needs that table. `dbt build` builds the staging views, the intermediate tables and the marts in `data/transit.duckdb`, from `stop_delays`: punctuality per route and day, per stop and per route/weekday/hour (`mart_route_punctuality_daily`, `mart_stop_delays`, `mart_delay_by_hour`), and what delays cost passengers per route and period (`mart_route_passenger_impact`: excess wait, lost minutes, buffer time, severity bands), and punctuality in dry, rainy and snowy hours (`mart_weather_delay`). The on-time window, peak hours, severity bands and the frequent-service limit are vars in `dbt/dbt_project.yml`; override one run with e.g. `--vars "{on_time_late_seconds: 360}"`.
 
 `dbt build` also runs the data tests (keys, accepted values, links to the timetable, sane delay ranges); a failed test stops the models after it. Every model and column is described in the YAML files next to the models; `dbt docs serve` shows these descriptions and the lineage graph at http://localhost:8080.
 
@@ -148,7 +149,7 @@ The first two lines are needed once per terminal. The last line runs every step 
 .venv\Scripts\streamlit run dashboard/app.py
 ```
 
-Opens on http://localhost:8501. Pages 2-4 read `data/results.duckdb` if it exists (download it from `s3://transit-pipeline-raw-161464500203/processed/results.duckdb` after the full run), else `data/transit.duckdb`. The map plays a whole local day minute by minute (slider, play/pause, speed); it reads `data/parquet` or `data/stream` and the timetables in `data/transit.duckdb`, and needs internet for the map library (unpkg) and the OpenStreetMap background. Other files: environment variables `RESULTS_DB`, `TIMETABLE_DB`, `MAP_SOURCES` (folders separated by `;`).
+Opens on http://localhost:8501. Every page except the map reads `data/results.duckdb` if it exists (download it from `s3://transit-pipeline-raw-161464500203/processed/results.duckdb` after the full run), else `data/transit.duckdb`. The map plays a whole local day minute by minute (slider, play/pause, speed); it reads `data/parquet` or `data/stream` and the timetables in `data/transit.duckdb`, and needs internet for the map library (unpkg) and the OpenStreetMap background. Other files: environment variables `RESULTS_DB`, `TIMETABLE_DB`, `MAP_SOURCES` (folders separated by `;`).
 
 ### Full data on a temporary EC2 server
 
@@ -157,7 +158,7 @@ Used once for the whole collection period (decisions.md, 2026-12-19). The IAM ro
 ```powershell
 git archive -o build/code.tar.gz HEAD; scp -i $key build/code.tar.gz "ubuntu@${ip}:~/"
 ssh -i $key "ubuntu@$ip" "mkdir -p project && tar xzf code.tar.gz -C project && bash project/infra/processor/setup.sh"
-ssh -i $key "ubuntu@$ip" "cd project && mkdir -p logs && tmux new -d -s full 'bash infra/processor/run_all.sh 2026-10-26 2026-12-19 2026-10-27 2026-12-18 2>&1 | tee -a logs/full.log'"
+ssh -i $key "ubuntu@$ip" "cd project && mkdir -p logs && tmux new -d -s full 'bash infra/processor/run_all.sh 2026-10-26 2026-12-23 2026-10-27 2026-12-22 2>&1 | tee -a logs/full.log'"
 ```
 
 Arguments: first and last UTC day to decode, first and last service date. Finished steps are skipped on a re-run. Results go to `s3://transit-pipeline-raw-161464500203/processed/`; the laptop needs only `processed/results.duckdb`.
@@ -183,3 +184,5 @@ The first runs the laptop tests (Kafka tests need Kafka running). Spark tests ru
 
 - MBTA (Boston) realtime and static GTFS, under the MassDOT Developers License Agreement.
 - Rīgas satiksme (Riga) realtime feeds, by permission (not enabled yet); static GTFS from data.gov.lv (CC0).
+- Weather data by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), non-commercial use.
+- Map background: © OpenStreetMap contributors.

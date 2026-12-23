@@ -89,6 +89,14 @@ def stop_delays(context):
     return dg.MaterializeResult(metadata={"service dates": f"{start} to {end}"})
 
 
+@dg.asset(group_name="ingestion", backfill_policy=one_run, automation_condition=dg.AutomationCondition.eager(),
+          deps=["gtfs_stops", stop_delays],
+          description="Hourly weather for the service dates in stop_delays, from Open-Meteo (load_weather).")
+def weather_hourly(context):
+    run_step(context, "ingestion.load_weather", "--db", db_path())
+    return dg.MaterializeResult()
+
+
 def check_name(label):
     return re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
 
@@ -191,7 +199,8 @@ def email_on_failure(context: dg.RunFailureSensorContext):
 
 
 defs = dg.Definitions(
-    assets=[gtfs_timetables, cities, decoded_feeds, stop_delays, quality_results, dbt_models],
+    assets=[gtfs_timetables, cities, decoded_feeds, stop_delays, weather_hourly,
+            quality_results, dbt_models],
     resources={"dbt": DbtCliResource(project_dir=dbt_project, dbt_executable=DBT)},
     sensors=[email_on_failure,
              dg.AutomationConditionSensorDefinition("pipeline_automation", target=dg.AssetSelection.all(),

@@ -33,11 +33,19 @@ def setup(tmp_path_factory):
                    1 service_weekday, 8 scheduled_local_hour, 1 service_dates, 100 stop_events, 0.3 on_time_share,
                    0.1 early_share, 0.6 late_share, 240.0 mean_delay_seconds, 200.0 median_delay_seconds""")
     con.execute("""CREATE TABLE mart_route_passenger_impact AS SELECT 'a' city, 'R1' route_id, '42' route_name,
-                   'bus' AS mode, 'weekday_am_peak' period, 1 service_dates, 100 stop_events,
+                   'bus' AS mode, 'weekday AM peak' period, 1 service_dates, 100 stop_events,
                    10.0 median_scheduled_headway_minutes, true is_frequent, 0.3 on_time_share,
                    2.5 excess_wait_minutes, 20 wait_windows, 0 wait_windows_excluded, 4.0 mean_lost_minutes,
                    400.0 lost_minutes_per_day, 9.0 buffer_minutes, 0.1 early_missed_share,
                    0.2 not_noticed_share, 0.3 noticed_share, 0.2 disruptive_share, 0.2 severe_share""")
+    # rain is 60 s worse in both periods, but falls mostly in the peak, where delays are longer anyway
+    con.execute("""CREATE TABLE mart_weather_delay AS SELECT * FROM (VALUES
+                   ('a', 'bus', 'weekday AM peak', 'dry', 5, 3, 100, 0.6, 0.1, 0.3, 300.0, 200.0),
+                   ('a', 'bus', 'weekday AM peak', 'rain', 9, 3, 300, 0.5, 0.1, 0.4, 360.0, 260.0),
+                   ('a', 'bus', 'weekend', 'dry', 20, 2, 300, 0.8, 0.1, 0.1, 60.0, 30.0),
+                   ('a', 'bus', 'weekend', 'rain', 2, 1, 20, 0.7, 0.1, 0.2, 120.0, 90.0))
+                   t(city, mode, period, weather, weather_hours, service_dates, stop_events, on_time_share,
+                     early_share, late_share, mean_delay_seconds, median_delay_seconds)""")
     con.execute("""CREATE TABLE quality_results AS SELECT * FROM (VALUES
                    ('r1', TIMESTAMP '2026-12-01 10:00', 'a', 'collection', 'archive coverage', DATE '2026-11-02',
                     false, 0.5, 0.99, 1, 1440, 'x', 'vehicle_positions: 1440 files'),
@@ -125,8 +133,21 @@ def test_punctuality_page_ranks_least_punctual_first(env):
 
 
 def test_impact_page(env):
-    table = run("page_impact.py").dataframe[0].value
+    app = run("page_impact.py")
+    assert app.radio[0].value == "weekday AM peak"
+    table = app.dataframe[0].value
     assert table.iloc[0]["Lost per day (min)"] == 400
+
+
+def test_weather_effect_compares_within_periods(env, setup):
+    table = data.query(str(setup[0]), "SELECT * FROM mart_weather_delay")
+    [effect] = data.weather_effect(table).to_dict("records")
+    assert (effect["mode"], effect["weather"], effect["hours"]) == ("bus", "rain", 11)
+    assert effect["extra_delay_seconds"] == pytest.approx(60)  # not 120+, as a plain average would say
+    assert effect["on_time_change"] == pytest.approx(-0.1)
+    assert data.weather_effect(table[table["weather"] == "dry"]).empty  # only dry hours: nothing to compare
+    app = run("page_weather.py")
+    assert app.dataframe[0].value.iloc[0]["Extra delay (min)"] == pytest.approx(1)
 
 
 def test_quality_page_counts_failures(env):

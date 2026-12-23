@@ -11,9 +11,11 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import duckdb
+import pandas as pd
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+PERIODS = ["weekday AM peak", "weekday PM peak", "weekday off-peak", "weekend"]  # dbt/macros/period.sql
 POSITION_MAX_AGE = timedelta(minutes=2)  # an older position means the vehicle is not reporting
 
 # Delay bands from the dbt vars, so the map uses the same limits as the marts.
@@ -269,3 +271,20 @@ def day_frames(folder, timetable, city, timezone, day):
     finally:
         con.close()
     return df, start
+
+
+def weather_effect(table):
+    """Rain and snow against dry hours, per mode: the difference inside each period, averaged with
+    the wet arrivals as weights, so both sides have the same mix of peak and off-peak."""
+    keys = ["mode", "period"]
+    dry = table.loc[table["weather"] == "dry", keys + ["mean_delay_seconds", "on_time_share"]]
+    wet = table[table["weather"] != "dry"].merge(dry, on=keys, suffixes=("", "_dry"))
+    rows = []
+    for (mode, weather), g in wet.groupby(["mode", "weather"]):
+        def mean_change(column):
+            return ((g[column] - g[f"{column}_dry"]) * g["stop_events"]).sum() / g["stop_events"].sum()
+        rows.append({"mode": mode, "weather": weather, "hours": int(g["weather_hours"].sum()),
+                     "arrivals": int(g["stop_events"].sum()),
+                     "extra_delay_seconds": mean_change("mean_delay_seconds"),
+                     "on_time_change": mean_change("on_time_share")})
+    return pd.DataFrame(rows, columns=["mode", "weather", "hours", "arrivals", "extra_delay_seconds", "on_time_change"])

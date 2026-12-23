@@ -15,6 +15,8 @@ def test_steps_depend_on_each_other_in_pipeline_order():
     assert {"decoded_feeds", "gtfs_stop_times", "gtfs_version_validity"} <= parents("stop_delays")
     assert parents("quality_results") == {"decoded_feeds", "stop_delays"}
     assert "stop_delays" in parents("stg_stop_delays")
+    assert {"stop_delays", "gtfs_stops"} <= parents("weather_hourly")
+    assert parents("stg_weather") == {"weather_hourly"}
     upstream = {k.to_user_string() for k in graph().upstream_key_iterator(dg.AssetKey("mart_route_passenger_impact"))}
     assert {"stop_delays", "decoded_feeds", "gtfs_routes", "cities"} <= upstream
 

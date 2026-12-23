@@ -12,6 +12,7 @@ page = st.navigation([
     st.Page(here / "page_map.py", title="Vehicle map", default=True),
     st.Page(here / "page_punctuality.py", title="Punctuality"),
     st.Page(here / "page_impact.py", title="Passenger impact"),
+    st.Page(here / "page_weather.py", title="Weather"),
     st.Page(here / "page_quality.py", title="Data quality"),
 ])
 page.run()

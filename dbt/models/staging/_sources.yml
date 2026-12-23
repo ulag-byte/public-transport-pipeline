@@ -66,3 +66,9 @@ sources:
             data_tests: [not_null, unique]
           - name: timezone
             data_tests: [not_null]
+      - name: weather_hourly
+        description: Hourly weather per city from Open-Meteo (CC BY 4.0), written by ingestion/load_weather.py.
+        data_tests:
+          - unique_combination:
+              arguments:
+                columns: [city, hour_start]

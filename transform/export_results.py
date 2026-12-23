@@ -12,7 +12,7 @@ import duckdb
 # Tables the dashboard and the analysis read; the big ones (stop_delays,
 # int_*, gtfs_stop_times, gtfs_trips) stay in the full database.
 KEEP = ["cities", "quality_results", "gtfs_routes", "gtfs_stops",
-        "gtfs_feed_versions", "gtfs_feed_info", "gtfs_version_validity"]
+        "gtfs_feed_versions", "gtfs_feed_info", "gtfs_version_validity", "weather_hourly"]
 KEEP_PREFIX = "mart_"
 
 

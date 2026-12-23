@@ -5,6 +5,9 @@ transit:
     dev:
       type: duckdb
       path: "{{ env_var('TRANSIT_DUCKDB_PATH', '../data/transit.duckdb') }}"
-      threads: 4
+      threads: "{{ env_var('DBT_THREADS', '4') | as_number }}"
       settings:
         TimeZone: UTC
+        # Above this DuckDB spills to disk (decisions.md, 2026-12-23); lower it on small servers.
+        memory_limit: "{{ env_var('DUCKDB_MEMORY_LIMIT', '8GB') }}"
+        preserve_insertion_order: false

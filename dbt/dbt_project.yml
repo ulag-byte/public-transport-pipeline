@@ -34,5 +34,7 @@ vars:
   severe_seconds: 600
   # Frequent service: median planned gap between buses at most this (5+ per hour).
   frequent_headway_minutes: 12
+  # An hour is wet from this much precipitation (mm); Open-Meteo's smallest step is 0.1.
+  wet_hour_mm: 0.1
   # Routes with fewer stop events are left out of rankings.
   min_stop_events: 200
