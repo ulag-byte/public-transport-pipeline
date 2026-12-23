@@ -2,7 +2,7 @@
 import pandas as pd
 import pytest
 
-from evaluation.analyse_findings import day_types, match_summary, quality_summary, weighted
+from evaluation.analyse_findings import day_types, match_summary, peak_rankings, quality_summary, route_ranking, weighted
 
 
 def test_shares_are_weighted_by_arrivals():
@@ -37,3 +37,33 @@ def test_only_the_latest_run_of_a_check_counts():
     summary, failures = quality_summary(quality)
     assert summary.loc[0, ["feed", "days", "days_passed", "worst_day_value"]].tolist() == ["vehicle_positions", 2, 1, 0.9]
     assert list(failures["day"]) == ["2026-11-03"]
+
+
+def impact_row(route, period, frequent, **values):
+    return {"route_id": route, "route_name": route, "mode": "bus", "period": period, "is_frequent": frequent,
+            "early_missed_share": 0.0, "stop_events": 100, "lost_minutes_per_day": 0.0, "excess_wait_minutes": None,
+            "wait_windows": 0, **values}
+
+
+def test_a_route_that_arrives_early_but_waits_is_not_ranked_as_bad():
+    # F arrives early 70% of the time but never leaves early; B is late 20% and leaves early 10%.
+    daily = pd.DataFrame({"route_id": ["F", "B"], "route_name": ["F", "B"], "mode": "bus", "service_date": "2026-11-02",
+                          "stop_events": 100, "on_time_share": [0.3, 0.7], "early_share": [0.7, 0.1],
+                          "late_share": [0.0, 0.2], "mean_delay_seconds": 0})
+    impact = pd.DataFrame([impact_row("F", "weekend", False), impact_row("B", "weekend", False, early_missed_share=0.1)])
+    ranking = route_ranking(daily, impact, 1)
+    assert list(ranking["route_id"]) == ["B", "F"]
+    assert list(ranking["late_or_left_early_share"]) == [pytest.approx(0.3), 0.0]
+
+
+def test_frequent_and_infrequent_routes_are_ranked_by_their_own_measure():
+    am, pm = "weekday AM peak", "weekday PM peak"
+    impact = pd.DataFrame([
+        impact_row("rare", am, False, lost_minutes_per_day=30.0), impact_row("rare", pm, False, lost_minutes_per_day=50.0),
+        impact_row("often", am, True, lost_minutes_per_day=900.0, excess_wait_minutes=1.0, wait_windows=30),
+        impact_row("often", pm, True, lost_minutes_per_day=900.0, excess_wait_minutes=3.0, wait_windows=10),
+        impact_row("rare", "weekend", False, lost_minutes_per_day=999.0),
+        impact_row("one trip", am, None, lost_minutes_per_day=5.0)])
+    lost, waits = peak_rankings(impact, pd.DataFrame({"route_id": ["rare", "often", "one trip"]}))
+    assert lost[["route_id", "lost_minutes_per_day"]].values.tolist() == [["rare", 80.0], ["one trip", 5.0]]
+    assert waits[["route_id", "excess_wait_minutes"]].values.tolist() == [["often", 1.5]]  # (30 + 30) / 40

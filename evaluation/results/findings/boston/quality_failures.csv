@@ -1,0 +1,4 @@
+run_at,stage,check_name,day,success,observed_value,threshold,unexpected_count,total_count,details,feed
+2026-12-23 16:31:00,delays,trips not in timetable,2026-11-26,False,0.016897,0.01,175,10357,timetable found,
+2026-12-23 16:31:00,collection,archive coverage,2026-10-26,False,0.183171,0.99,1,526,trip_updates: 526 files; longest gap 1176.7 min from 00:00 UTC,trip_updates
+2026-12-23 16:31:00,collection,archive coverage,2026-10-26,False,0.183171,0.99,1,526,vehicle_positions: 526 files; longest gap 1176.7 min from 00:00 UTC,vehicle_positions

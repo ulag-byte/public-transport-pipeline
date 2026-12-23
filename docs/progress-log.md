@@ -243,3 +243,12 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - Bottleneck: calculation under high load (8 parallel tasks busy); in small batches the shared Windows folder (15.6 s per batch, 3.7 s on the container's disk). Details in decisions.md.
 - Tests: 105 laptop tests (Kafka running) and 9 Spark tests pass.
 - Next: Session 18, completeness and findings, with the full data from the server.
+
+## 2026-12-23 (Session 18): Completeness and findings
+- Full EC2 run finished: 58 UTC days (26 Oct - 22 Dec) plus part of 23 Dec decoded, 57 service dates, dbt 91 tests and models passed with 1 expected warning, results in S3 (`processed/`). The laptop has results.duckdb (13 MB).
+- mart_match_status_daily, mart_mode_punctuality, evaluation/analyse_findings.py (tables and 9 charts), docs/findings.md.
+- Checked: on-time share and median per mode computed directly from stop_delays on the server are identical to the mart.
+- Changed after seeing the full data: route rankings no longer punish arriving early and waiting, and frequent routes are ranked by excess wait (decisions.md).
+- Weather finding (Session 16): commuter rail about a minute later in rain; no reliable effect for buses.
+- The planned code freeze of 20 Dec moved to 23 Dec: the full run stopped twice (memory, then faults in the live feed) and all sessions were kept.
+- Next: write the software requirements specification.

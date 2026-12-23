@@ -1,0 +1,11 @@
+mode,weather,hours,arrivals,extra_delay_seconds,on_time_change
+bus,rain,169,2325413,8.366241,-0.006933
+bus,snow,6,89960,-1.637842,0.034766
+ferry,rain,98,3169,1.44052,-0.012629
+ferry,snow,5,108,45.632404,0.027002
+light rail,rain,148,96601,36.908873,-0.029222
+light rail,snow,6,4754,-19.355688,0.000608
+rail,rain,151,32599,63.537255,-0.031961
+rail,snow,6,1435,-19.850867,0.034503
+subway,rain,146,106039,32.046017,-0.025724
+subway,snow,5,3314,-90.54757,0.0781

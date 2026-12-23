@@ -1,0 +1,33 @@
+mode,match_status,stops,share
+bus,observed,19236855,0.963273
+bus,cancelled,341540,0.017102
+bus,no observed arrival,205039,0.010267
+bus,skipped,150833,0.007553
+bus,added trip,34198,0.001712
+bus,trip not in timetable,1679,8.4e-05
+bus,implausible time,168,8e-06
+ferry,observed,26171,0.977004
+ferry,no observed arrival,499,0.018628
+ferry,cancelled,72,0.002688
+ferry,trip not in timetable,45,0.00168
+light rail,observed,937763,0.538675
+light rail,added trip,695353,0.399428
+light rail,no observed arrival,53566,0.03077
+light rail,cancelled,21244,0.012203
+light rail,stop not in timetable,19018,0.010924
+light rail,skipped,13920,0.007996
+light rail,implausible time,6,3e-06
+rail,observed,284900,0.980858
+rail,no observed arrival,2273,0.007826
+rail,trip not in timetable,2055,0.007075
+rail,cancelled,708,0.002438
+rail,skipped,518,0.001783
+rail,implausible time,6,2.1e-05
+subway,observed,922558,0.716188
+subway,added trip,159818,0.124068
+subway,no observed arrival,118828,0.092247
+subway,cancelled,81125,0.062978
+subway,skipped,5674,0.004405
+subway,implausible time,122,9.5e-05
+subway,stop not in timetable,26,2e-05
+unknown,cancelled,88,1.0

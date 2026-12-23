@@ -18,6 +18,7 @@ RESULTS_DIR = Path(__file__).parent / "results" / "findings"
 UNUSUAL_WEEKDAY = 0.9  # a weekday with less than this share of the median weekday's stops (e.g. a holiday)
 MIN_DATE_SHARE = 0.5   # routes in the rankings ran on at least half of the service dates ...
 MIN_ARRIVALS = 20      # ... with at least this many arrivals per date on average
+MIN_WEATHER_HOURS = 24 # fewer wet hours are in the table but not in the chart
 BLUE, ORANGE = "#257de0", "#c98500"  # checked for colour-blind readers
 DAY_COLORS = alt.Scale(domain=["weekday", "weekend"], range=[BLUE, ORANGE])
 MEASURES = ["on_time_share", "early_share", "late_share", "mean_delay_seconds"]
@@ -60,6 +61,39 @@ def quality_summary(quality):
     return summary, latest[~latest["success"]].drop(columns=["run_id", "expectation"])
 
 
+def route_ranking(daily, impact, service_dates):
+    """Routes by the share of arrivals that hurt passengers: late, or left more than 1 min early.
+    Arriving early and waiting is not a fault (ferries do it all the time)."""
+    routes = weighted(daily, ["route_id"]).merge(
+        daily.sort_values("service_date").groupby("route_id", as_index=False).agg(
+            route_name=("route_name", "last"), mode=("mode", "last"), service_dates=("service_date", "nunique")))
+    left = impact.assign(left=impact["early_missed_share"] * impact["stop_events"]).groupby("route_id")[
+        ["left", "stop_events"]].sum()
+    routes["left_early_share"] = routes["route_id"].map(left["left"] / left["stop_events"])
+    routes["late_or_left_early_share"] = routes["late_share"] + routes["left_early_share"]
+    routes = routes[(routes["service_dates"] >= MIN_DATE_SHARE * service_dates)
+                    & (routes["stop_events"] >= MIN_ARRIVALS * routes["service_dates"])]
+    return routes.sort_values("late_or_left_early_share", ascending=False)
+
+
+def peak_rankings(impact, routes):
+    """Cost to passengers in the weekday peaks: lost minutes for infrequent routes, excess wait for
+    frequent ones, where nobody waits for one particular trip (decisions.md, 2026-12-16)."""
+    peaks = impact[impact["period"].isin(["weekday AM peak", "weekday PM peak"])
+                   & impact["route_id"].isin(routes["route_id"])]
+    # Frequent = in every peak it runs in; no planned gap known (one trip) = infrequent.
+    frequent = peaks["is_frequent"].eq(True).fillna(False).astype(bool).groupby(peaks["route_id"]).transform("all")
+    names = ["route_id", "route_name", "mode"]
+    lost = peaks[~frequent].groupby(names, as_index=False).agg(
+        lost_minutes_per_day=("lost_minutes_per_day", "sum"), stop_events=("stop_events", "sum"))
+    waits = peaks[frequent & peaks["excess_wait_minutes"].notna()]
+    waits = waits.assign(product=waits["excess_wait_minutes"] * waits["wait_windows"]).groupby(
+        names, as_index=False)[["product", "wait_windows"]].sum()
+    waits["excess_wait_minutes"] = waits.pop("product") / waits["wait_windows"]
+    return (lost.sort_values("lost_minutes_per_day", ascending=False),
+            waits.sort_values("excess_wait_minutes", ascending=False))
+
+
 def analyse(con, city):
     def read(table):
         return con.execute(f"SELECT * FROM {table} WHERE city = ?", [city]).df().drop(columns="city")
@@ -79,19 +113,8 @@ def analyse(con, city):
     tables["days"]["observed_share"] = tables["days"]["service_date"].map(
         observed / match.groupby("service_date")["stops"].sum())
 
-    routes = weighted(daily, ["route_id"]).merge(
-        daily.sort_values("service_date").groupby("route_id", as_index=False).agg(
-            route_name=("route_name", "last"), mode=("mode", "last"), service_dates=("service_date", "nunique")))
-    routes = routes[(routes["service_dates"] >= MIN_DATE_SHARE * len(days))
-                    & (routes["stop_events"] >= MIN_ARRIVALS * routes["service_dates"])]
-    tables["routes"] = routes.sort_values("on_time_share")
-
-    peaks = impact[impact["period"].isin(["weekday AM peak", "weekday PM peak"])]
-    lost = peaks.groupby("route_id", as_index=False).agg(
-        route_name=("route_name", "last"), mode=("mode", "last"), lost_minutes_per_day=("lost_minutes_per_day", "sum"),
-        stop_events=("stop_events", "sum"))
-    tables["routes_lost_minutes"] = lost[lost["route_id"].isin(routes["route_id"])].merge(
-        routes[["route_id", "on_time_share"]]).sort_values("lost_minutes_per_day", ascending=False)
+    tables["routes"] = route_ranking(daily, impact, len(days))
+    tables["routes_lost_minutes"], tables["routes_excess_wait"] = peak_rankings(impact, tables["routes"])
 
     hourly["day_type"] = hourly["service_weekday"].ge(6).map({True: "weekend", False: "weekday"})
     tables["hours"] = weighted(hourly, ["day_type", "scheduled_local_hour"])
@@ -102,7 +125,7 @@ def analyse(con, city):
 
 
 def bars(table, x, y, title, percent=False, labels=None):
-    base = alt.Chart(table).encode(x=alt.X(f"{x}:Q", title=title, axis=alt.Axis(format="%" if percent else ",.0f")),
+    base = alt.Chart(table).encode(x=alt.X(f"{x}:Q", title=title, axis=alt.Axis(format="%" if percent else labels or ",.0f")),
                                    y=alt.Y(f"{y}:N", sort=None, title=None))
     return alt.layer(base.mark_bar(color=BLUE, size=14, cornerRadiusEnd=4),
                      base.mark_text(align="left", dx=4).encode(text=alt.Text(f"{x}:Q", format=labels or (".0%" if percent else ",.0f")))
@@ -122,9 +145,12 @@ def charts(tables):
 
     yield "match_status", bars(tables["match_status"], "share", "match_status", "Share of stops in the feed", True, ".1%")
     yield "modes", bars(tables["modes"].sort_values("on_time_share"), "on_time_share", "mode", "Arrivals on time", True)
-    yield "worst_routes", bars(label(tables["routes"].head(10)), "on_time_share", "label", "Arrivals on time", True)
+    yield "worst_routes", bars(label(tables["routes"].head(10)), "late_or_left_early_share", "label",
+                               "Arrivals more than 5 min late, or left more than 1 min early", True)
     yield "most_lost_minutes", bars(label(tables["routes_lost_minutes"].head(10)), "lost_minutes_per_day", "label",
-                                    "Minutes lost per weekday in the peaks, summed over all arrivals")
+                                    "Minutes lost per weekday in the peaks, summed over all arrivals (infrequent routes)")
+    yield "excess_wait", bars(label(tables["routes_excess_wait"].head(10)), "excess_wait_minutes", "label",
+                              "Extra minutes of waiting in the weekday peaks (frequent routes)", labels=",.1f")
 
     order = [(h + 4) % 24 for h in range(24)]  # a service day runs past midnight
     hours = tables["hours"]
@@ -140,8 +166,9 @@ def charts(tables):
         yOffset="day_type:N", color=alt.Color("day_type:N", title=None, scale=DAY_COLORS)
     ).properties(width=420, height=alt.Step(18))
 
-    if len(tables["weather"]):
-        yield "weather", alt.Chart(tables["weather"]).mark_bar(color=BLUE, size=14, cornerRadiusEnd=4).encode(
+    weather = tables["weather"][tables["weather"]["hours"] >= MIN_WEATHER_HOURS]
+    if len(weather):
+        yield "weather", alt.Chart(weather).mark_bar(color=BLUE, size=14, cornerRadiusEnd=4).encode(
             x=alt.X("extra_delay_seconds:Q", title="Extra mean delay against dry hours of the same period (s)"),
             y=alt.Y("mode:N", title=None), row=alt.Row("weather:N", title=None)).properties(width=420, height=alt.Step(22))
 

@@ -1,0 +1,4 @@
+day_type,stop_events,on_time_share,early_share,late_share,mean_delay_seconds
+unusual weekday,260265,0.554335,0.335996,0.109669,29.236912
+weekday,16677531,0.571268,0.154203,0.274529,201.49065
+weekend,4470451,0.595335,0.148146,0.256519,198.383993

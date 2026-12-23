@@ -1,0 +1,9 @@
+match_status,stops,share
+observed,21408247,0.918152
+added trip,889369,0.038143
+cancelled,444777,0.019075
+no observed arrival,380205,0.016306
+skipped,170945,0.007331
+stop not in timetable,19044,0.000817
+trip not in timetable,3779,0.000162
+implausible time,302,1.3e-05

@@ -1,0 +1,8 @@
+stage,check_name,feed,first_day,last_day,days,days_passed,worst_day_value,threshold,unexpected,checked
+collection,archive coverage,trip_updates,2026-10-26,2026-12-22,58,57,0.183171,0.99,1,164687
+collection,archive coverage,vehicle_positions,2026-10-26,2026-12-22,58,57,0.183171,0.99,1,164686
+collection,feed freshness (trip_updates),trip_updates,2026-10-26,2026-12-22,58,58,0.999652,0.99,1,164675
+collection,feed freshness (vehicle_positions),vehicle_positions,2026-10-26,2026-12-22,58,58,0.999652,0.99,1,164675
+decoding,impossible speed,,2026-10-26,2026-12-22,58,58,0.000623,0.001,24344,65399835
+decoding,position outside area,,2026-10-26,2026-12-22,58,58,0.000375,0.001,3104,66041935
+delays,trips not in timetable,,2026-10-27,2026-12-22,57,56,0.016897,0.01,474,843468
