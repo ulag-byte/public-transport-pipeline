@@ -275,6 +275,14 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 - **Kept as it is:** output in the Windows folder, because the dashboard and DuckDB read it there, and 30 s batches keep up easily with the live feed. Possible improvement: checkpoint and output on a Docker volume, at the cost of copying results out for the dashboard.
 - **Limits:** one laptop runs the producer, Kafka and Spark together, so the numbers describe this setup, not a cluster. One run per setting; the backlog runs have 2 batches and the 60x run 3 after the warm-up. At 60x the latency only covers messages that were processed, so the real delay is longer. Spark reached its 5 GB container limit at 60x and maximum speed without failing. Latency does not include the collector's 30 s interval.
 
+## 2026-12-23 Completeness and findings (Session 18)
+- **Source:** `evaluation/analyse_findings.py` reads only the small results database, so the charts can be redone on the laptop without the full data. Two marts were added for it: `mart_match_status_daily` (why stops have no delay, per date and mode) and `mart_mode_punctuality` (medians and percentiles per mode, which cannot be combined from daily values).
+- **Combining days and routes:** shares and mean delays are weighted by arrivals, so a route with 10 arrivals does not count as much as one with 10,000.
+- **Holidays:** a weekday with less than 90% of the median weekday's stops is an "unusual weekday" and is left out of the weekday/weekend comparison. Found from the data, so no holiday list per city is needed.
+- **Rankings:** only routes that ran on at least half of the service dates with at least 20 arrivals per date, so a few bad trips cannot put a route at the top.
+- **Two rankings of routes:** by on-time share (operator's view) and by minutes lost in the weekday peaks (passengers' view). Lost minutes are summed over arrivals, not passengers: there are no passenger counts.
+- **Rain:** the difference between wet and dry hours inside each period, weighted by the wet arrivals (Session 16).
+
 ## 2026-12-19 Orchestration with Dagster (Session 14)
 - **Assets, not jobs of tasks:** each step is described by the data it produces (timetable tables, decoded UTC days, stop delays per service date, dbt models, quality results), so Dagster knows the dependencies, shows what is up to date and draws the lineage from the S3 archive to the marts. Each asset runs the same command-line step as the README (`orchestration/definitions.py`), so there is one implementation of every step; Dagster adds order, schedules, history and alerts.
 - **Partitions:** one per UTC day (decoding, quality) or service date (delays), from 26 Oct. A service date depends on the decoded days before, on and after it (predictions start before midnight, trips run past it). `BackfillPolicy.single_run()`: a date range runs as one command, since every script accepts a range.

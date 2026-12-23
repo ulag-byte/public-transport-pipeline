@@ -207,3 +207,11 @@ def test_data_tests_catch_planted_faults(tmp_path):
                  "assert_delays_under_12_hours",
                  "source_relationships_transit_stop_delays_city__"]:
         assert any(f.startswith(name) for f in failed), (name, sorted(failed))
+
+
+def test_match_status_and_mode_marts(db):
+    assert query(db, "SELECT match_status, sum(stops) FROM mart_match_status_daily GROUP BY 1 ORDER BY 1") == [
+        ("no observed arrival", 2), ("observed", 19)]
+    # Left early: R1 at -61 s and R3 at -120 s; R6 waits or does not board.
+    assert query(db, "SELECT mode, stop_events, round(left_early_share * stop_events) FROM mart_mode_punctuality") == [
+        ("bus", 19, 2)]

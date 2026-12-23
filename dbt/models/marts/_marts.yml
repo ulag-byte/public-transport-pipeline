@@ -129,3 +129,38 @@ models:
       - *late_share
       - *mean_delay
       - *median_delay
+
+  - name: mart_match_status_daily
+    description: How the stops of the trip updates matched the timetable, per service date and mode.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city, service_date, mode, match_status]
+    columns:
+      - *city
+      - {name: service_date, description: GTFS service date.}
+      - {name: mode, description: "Mode from GTFS route_type; unknown if the route is not in the timetable."}
+      - {name: match_status, description: "observed, or why the stop has no delay.", data_tests: [not_null]}
+      - {name: stops, description: "Number of stop rows (a trip cancelled as a whole counts once)."}
+      - {name: trips, description: Number of distinct trips behind the rows.}
+
+  - name: mart_mode_punctuality
+    description: Punctuality per mode over all service dates.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city, mode]
+    columns:
+      - *city
+      - *mode
+      - {name: service_dates, description: Number of service dates.}
+      - {name: routes, description: Number of routes.}
+      - *stop_events
+      - *on_time_share
+      - *early_share
+      - *late_share
+      - *mean_delay
+      - *median_delay
+      - {name: p05_delay_seconds, description: 5% of arrivals have a smaller delay than this.}
+      - {name: p95_delay_seconds, description: 95% of arrivals have a smaller delay than this.}
+      - {name: left_early_share, description: "Share that left more than 1 min early where passengers may board."}
