@@ -26,7 +26,8 @@ streamlit==1.64.0
 lightgbm==4.7.0
 openmeteo-requests==1.7.5
 
-# Utilities (config, AWS, tests)
+# Utilities (config, AWS, chart images, tests)
 pyyaml==6.0.3
 boto3==1.43.118
+vl-convert-python==1.9.0.post1
 pytest==9.1.1

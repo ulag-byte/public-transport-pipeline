@@ -108,6 +108,14 @@ def test_stop_that_left_the_feed_early_has_no_delay(con):
     assert results(con, "2026-10-27")[0][4:] == (None, "no observed arrival")
 
 
+def test_a_time_hours_off_is_a_feed_fault_not_a_delay(con):
+    # Predicted for the day before (wrong service day in the feed): kept, but no delay.
+    predict(con, "2026-10-27", 1, "2026-10-26 12:00:00", "2026-10-26 11:59:30")
+    # Exactly 6 h late is still a delay (stop 2 is due at 05:10 UTC on 28 Oct).
+    predict(con, "2026-10-27", 2, "2026-10-28 11:10:00", "2026-10-28 11:09:30")
+    assert [r[4:] for r in results(con, "2026-10-27")] == [(None, "implausible time"), (6 * 3600, "observed")]
+
+
 def test_unmatched_rows_are_kept_with_a_reason(con):
     predict(con, "2026-10-27", 1, "2026-10-27 12:00:00", "2026-10-27 11:59:30", trip="T1", stop_status="SKIPPED")
     predict(con, "2026-10-27", 1, "2026-10-27 12:00:00", "2026-10-27 11:59:30", trip="T2", trip_status="CANCELED")

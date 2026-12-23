@@ -1,6 +1,7 @@
 -- One row per (trip, service date, stop): the last prediction seen for the stop,
 -- its scheduled time, and the delay. Used by transform/compute_delays.py.
--- Parameters: $city, $timezone, $start, $end (service dates), $max_lead_seconds.
+-- Parameters: $city, $timezone, $start, $end (service dates), $max_lead_seconds,
+-- $max_delay_seconds.
 -- Times are naive UTC TIMESTAMPs. See decisions.md, 2026-12-12.
 
 WITH predictions AS (
@@ -87,6 +88,8 @@ classified AS (
             -- Last prediction made long before the time it predicted: the stop
             -- left the feed for another reason (data ended, trip dropped).
             WHEN epoch(actual_time) - epoch(last_seen_at) > $max_lead_seconds THEN 'no observed arrival'
+            -- Feed fault, not a late bus: a prediction stuck for days or a wrong service day.
+            WHEN abs(epoch(actual_time) - epoch(scheduled_time)) > $max_delay_seconds THEN 'implausible time'
             ELSE 'observed'
         END AS match_status
     FROM joined

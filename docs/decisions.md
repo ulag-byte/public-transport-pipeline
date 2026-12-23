@@ -247,6 +247,13 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 - **Also fixed:** the run script ignored every failure of the quality step. Now only exit code 1 passes (a check failed, which is a result); a killed process stops the run.
 - **Rejected:** a larger server (not available on the Free plan); building the models per week (more code, and the results would be the same).
 
+## 2026-12-23 Implausible times in the feed
+- **Problem:** on the full data the dbt test "no delay over 12 h" failed for 181 arrivals. They are faults in the live feed, not late vehicles: predictions stuck for days (e.g. one Green Line D trip reported the same time of 24 Nov until 3 Dec) and trips with the wrong service day (about 24 h off).
+- **Fix:** an arrival more than 6 h from its timetable time gets the status `implausible time` and no delay (`MAX_DELAY_SECONDS` in `transform/compute_delays.py`). The row is kept and counted, like every other unmatched row.
+- **Why 6 h:** in the full data the largest plausible delay is 5.1 h and the smallest faulty one 7.4 h (Blue and Orange Line trips "arriving" 7-8 h early), so any limit between them gives the same result. It affects 302 of 21.4 million observed arrivals (0.0014%) on 10 service dates.
+- **Rejected:** a looser test (the averages of small routes would contain delays of -10 days); a limit of 2 h (would also remove real disruptions, 266 arrivals).
+- **Known limit:** on 11 Nov, 37 subway arrivals got a delay of about 4 h because predictions left the feed together at 03:58 local time, after the end of service. They stay in: they cannot be told apart from a real disruption by their size.
+
 ## 2026-12-19 Orchestration with Dagster (Session 14)
 - **Assets, not jobs of tasks:** each step is described by the data it produces (timetable tables, decoded UTC days, stop delays per service date, dbt models, quality results), so Dagster knows the dependencies, shows what is up to date and draws the lineage from the S3 archive to the marts. Each asset runs the same command-line step as the README (`orchestration/definitions.py`), so there is one implementation of every step; Dagster adds order, schedules, history and alerts.
 - **Partitions:** one per UTC day (decoding, quality) or service date (delays), from 26 Oct. A service date depends on the decoded days before, on and after it (predictions start before midnight, trips run past it). `BackfillPolicy.single_run()`: a date range runs as one command, since every script accepts a range.

@@ -20,6 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = PROJECT_ROOT / "data" / "transit.duckdb"
 QUERY = (Path(__file__).parent / "stop_delays.sql").read_text(encoding="utf-8")
 MAX_LEAD_SECONDS = 120
+MAX_DELAY_SECONDS = 6 * 3600  # decisions.md, 2026-12-23
 
 
 def connect(db):
@@ -48,10 +49,11 @@ def record_city(con, city, timezone):
     con.execute("INSERT OR REPLACE INTO cities VALUES (?, ?)", [city, timezone])
 
 
-def compute(con, city, timezone, start, end, max_lead_seconds=MAX_LEAD_SECONDS):
+def compute(con, city, timezone, start, end, max_lead_seconds=MAX_LEAD_SECONDS,
+            max_delay_seconds=MAX_DELAY_SECONDS):
     """Replace stop_delays rows of [start, end] for one city."""
     params = {"city": city, "timezone": timezone, "start": start, "end": end,
-              "max_lead_seconds": max_lead_seconds}
+              "max_lead_seconds": max_lead_seconds, "max_delay_seconds": max_delay_seconds}
     con.execute(f"CREATE TABLE IF NOT EXISTS stop_delays AS SELECT * FROM ({QUERY}) LIMIT 0", params)
     expected = [c[0] for c in con.execute(f"DESCRIBE SELECT * FROM ({QUERY})", params).fetchall()]
     existing = [c[0] for c in con.execute("DESCRIBE stop_delays").fetchall()]

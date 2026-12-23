@@ -30,6 +30,7 @@ the previous one. Removing duplicates is the streaming job's task.
 
 Usage (from the project root, with Kafka running):
     python -m ingestion.replay_producer --start 2026-10-27 --end 2026-10-27 --speed 60
+    python -m ingestion.replay_producer --from 2026-11-02T12:00 --to 2026-11-02T12:15 --speed 1
     python -m ingestion.replay_producer --live
 """
 
@@ -173,9 +174,10 @@ def decode(raw):
 
 # ---------------------------------------------------------------- timeline and pacing
 
-def archive_timeline(cities, days, raw_dir=RAW_DIR):
+def archive_timeline(cities, days, raw_dir=RAW_DIR, start=None, end=None):
     """All raw files of the given cities and days as (fetched_at, city, feed, path),
-    in fetch-time order across cities and feeds."""
+    in fetch-time order across cities and feeds. start/end (Unix seconds, end exclusive)
+    cut out part of a day."""
     timeline = []
     for city, city_config in cities.items():
         for feed in city_config["realtime_feeds"]:
@@ -183,7 +185,9 @@ def archive_timeline(cities, days, raw_dir=RAW_DIR):
                 continue
             for day in days:
                 for path in (Path(raw_dir) / archive_prefix(city, feed, day)).glob("*.pb.gz"):
-                    timeline.append((fetched_at_from_name(path), city, feed, path))
+                    fetched_at = fetched_at_from_name(path)
+                    if (start is None or fetched_at >= start) and (end is None or fetched_at < end):
+                        timeline.append((fetched_at, city, feed, path))
     timeline.sort(key=lambda item: (item[0], item[1], item[2]))
     return timeline
 
@@ -310,11 +314,19 @@ def live(cities, sender):
 
 # ---------------------------------------------------------------- main
 
+def utc_time(text):
+    return datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--live", action="store_true", help="stream the live feeds instead of the archive")
     parser.add_argument("--start", type=date.fromisoformat, help="first day to replay, YYYY-MM-DD (UTC)")
     parser.add_argument("--end", type=date.fromisoformat, help="last day to replay, YYYY-MM-DD (UTC)")
+    parser.add_argument("--from", dest="from_time", type=utc_time,
+                        help="instead of --start: first moment to replay, YYYY-MM-DDTHH:MM (UTC)")
+    parser.add_argument("--to", dest="to_time", type=utc_time,
+                        help="instead of --end: replay up to this moment (exclusive)")
     parser.add_argument("--speed", type=float, default=1.0, help="1 = real time, 60 = 60x faster, 0 = no waiting")
     parser.add_argument("--city", help="only this city (default: all enabled cities)")
     parser.add_argument("--no-download", action="store_true", help="use only files already in data/raw/")
@@ -333,9 +345,13 @@ def main():
     if args.live:
         return 1 if live(cities, sender) else 0
 
-    if not (args.start and args.end):
-        parser.error("archive mode needs --start and --end (or use --live)")
-    days = list(days_between(args.start, args.end))
+    if args.from_time and args.to_time:
+        days = list(days_between(args.from_time.date(), args.to_time.date()))
+        window = {"start": args.from_time.timestamp(), "end": args.to_time.timestamp()}
+    elif args.start and args.end:
+        days, window = list(days_between(args.start, args.end)), {}
+    else:
+        parser.error("archive mode needs --start and --end, or --from and --to (or use --live)")
 
     if not args.no_download:
         s3 = boto3.client("s3", region_name=ARCHIVE_REGION)
@@ -346,7 +362,7 @@ def main():
                     if downloaded:
                         print(f"{city}/{feed}/{day}: downloaded {downloaded} of {total} files")
 
-    timeline = archive_timeline(cities, days)
+    timeline = archive_timeline(cities, days, **window)
     if not timeline:
         print("no archived files for these days", file=sys.stderr)
         return 1

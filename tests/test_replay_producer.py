@@ -76,6 +76,14 @@ def test_timeline_merges_feeds_in_fetch_time_order(tmp_path):
     ]
 
 
+def test_timeline_can_be_cut_to_a_time_window(tmp_path):
+    for second in (23, 53):
+        write_raw(tmp_path, "trip_updates", f"20261027T1200{second}Z", trip_update_feed(unix(12, 0, second)))
+    cities = {"city_a": {"realtime_feeds": {"trip_updates": "y"}}}
+    timeline = archive_timeline(cities, [DAY], tmp_path, start=unix(12, 0, 23), end=unix(12, 0, 53))
+    assert [t for t, *_ in timeline] == [unix(12, 0, 23)]  # start included, end not
+
+
 class FakeClock:
     def __init__(self):
         self.now = 1000.0

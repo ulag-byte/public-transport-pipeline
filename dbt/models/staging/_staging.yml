@@ -39,7 +39,7 @@ models:
       - name: pickup_type
         description: GTFS pickup_type of the scheduled stop; '1' = no boarding (e.g. a trip's last stop).
       - name: match_status
-        description: observed, or why the row has no delay (cancelled, skipped, added trip, no observed arrival, not in timetable, ...).
+        description: observed, or why the row has no delay (cancelled, skipped, added trip, no observed arrival, implausible time, not in timetable, ...).
         data_tests:
           - accepted_values:
               arguments:
@@ -53,6 +53,7 @@ models:
                   - trip not in timetable
                   - no timetable for date
                   - no predicted time
+                  - implausible time
 
   - name: stg_routes
     description: Routes of every timetable version with a readable name and mode.

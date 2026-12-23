@@ -235,3 +235,4 @@ Newest entries at the bottom. A few lines per session: what was done, what broke
 - Fixed: the Passenger impact page found no periods in the real data (wrong names on the page and in its test).
 - The laptop's service dates are all dry, so the weather finding needs the full data.
 - Next: resume the EC2 run with 19-22 Dec; Session 17, performance.
+- The resumed run decoded up to 23 Dec, computed 57 service dates and built int_stop_events within the memory limit, then a dbt test stopped it: 181 delays over 12 h, caused by faults in the live feed. Fix: status `implausible time` for arrivals more than 6 h off (302 of 21.4 million; decisions.md). Only the 10 affected service dates need recomputing.

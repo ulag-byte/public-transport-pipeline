@@ -31,6 +31,8 @@ BOOTSTRAP_SERVERS = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "kafka:29092")
 OUTPUT_DIR = os.environ.get("STREAM_OUTPUT_DIR", "data/stream")
 CHECKPOINT_DIR = os.environ.get("STREAM_CHECKPOINT_DIR", "checkpoints/process_feeds")
 
+METRICS_FILE = os.environ.get("STREAM_METRICS_FILE")  # optional
+
 # Topic -> output table.
 TOPIC_TABLES = {"vehicle_positions": "vehicle_positions", "trip_updates": "trip_update_stop_times"}
 
@@ -220,13 +222,21 @@ def progress_summary(progress):
 
 
 class ProgressLogger(StreamingQueryListener):
-    """Prints progress_summary() after every micro-batch."""
+    """Prints progress_summary() after every micro-batch; with a metrics file, also
+    appends Spark's full progress report as one JSON line (used by evaluation/)."""
+
+    def __init__(self, metrics_file=None):
+        self.metrics_file = metrics_file
 
     def onQueryStarted(self, event):
         pass
 
     def onQueryProgress(self, event):
-        print(progress_summary(json.loads(event.progress.json)), flush=True)
+        progress = json.loads(event.progress.json)
+        print(progress_summary(progress), flush=True)
+        if self.metrics_file:
+            with open(self.metrics_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(progress) + "\n")
 
     def onQueryIdle(self, event):
         pass
@@ -374,7 +384,7 @@ def main():
 
     spark = spark_session()
     spark.sparkContext.setLogLevel("WARN")
-    spark.streams.addListener(ProgressLogger())
+    spark.streams.addListener(ProgressLogger(METRICS_FILE))
 
     # One reader per topic, so each topic has its own watermark (see deduplicated()).
     streams = [

@@ -47,6 +47,7 @@ sources:
                       - trip not in timetable
                       - no timetable for date
                       - no predicted time
+                      - implausible time
       - name: gtfs_routes
         description: Routes of every loaded timetable version (GTFS routes.txt).
         data_tests:
