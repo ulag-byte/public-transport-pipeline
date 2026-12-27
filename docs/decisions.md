@@ -318,3 +318,9 @@ Each entry: what was decided, why, and what was rejected. These feed the design 
 - **Why:** the plan of October never required it: it asked for a working dashboard, an evaluation and a code freeze. "Live" was only an option of the replay producer (`--live`, built, not run through the whole pipeline) and a map page, which now plays any processed day. The questions of the project (schedule adherence, passenger impact) need many days of data, not the current minute.
 - **Trade-off:** the results are as fresh as the last processed day. The streaming path handles about 35 times real time, so a live version is possible later without a new design.
 - **Kept:** the branch `live-demo` replays recorded data through Kafka and Spark onto a moving map; it is not part of the system or of the requirements specification.
+
+## 2026-12-27 Riga: tested with the open timetable, not added
+- **Decision:** Boston stays the only processed city. Riga is described in the qualification work as an adaptation case (supervisor's recommendation of 2026-11-03), backed by a real test.
+- **Test:** `marsrutusaraksti11_2026.zip` from data.gov.lv loaded with `ingestion.load_static_gtfs --city riga --zip` into a separate database: 308,057 stop times, no code change. Invented predictions, all 90 s late, gave 90 s for all 192,337 stops of 9 December; dbt built all models (84 of 85 data tests passed, one warning for missing weather). Real delays in Riga were not measured.
+- **What Riga still needs:** realtime access with an accepted IP; sending the access key in the collector; other validity dates, because the monthly file appears early in the next month; route type 11 (trolleybus) in `stg_routes`, now shown as "other".
+- **Why not changed now:** the code is frozen, and without realtime data the changes could not be tested properly.

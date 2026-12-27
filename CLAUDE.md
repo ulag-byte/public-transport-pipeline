@@ -19,7 +19,7 @@ The system collects real-time public transport data (GTFS-Realtime) 24/7 on an A
 - One goal per session. Small, finished, tested steps.
 - When I ask "why", give the trade-offs, not just the answer. I put these in docs/decisions.md.
 - AI use is allowed in this qualification work. You may draft qualification work text (e.g. the SRS); I review it and must be able to explain everything in it.
-- Never mention AI, Claude or AI assistance in qualification work documents (no notes, disclaimers or tool lists).
+- The qualification work has a subsection on the use of generative AI tools (required by the University of Latvia, Senate decision 2-3/8 of 2026-02-23, and by my supervisor). It states honestly which tools were used, for what, to what extent, how the output was verified, and what I did myself. Never hide or play down AI use.
 - At the end of a session, remind me to commit, push, and update docs/progress-log.md.
 
 ## Design rules (always follow)
